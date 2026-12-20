@@ -1,0 +1,8 @@
+fn main() {
+    let mut i = 0i32;
+    while i < 4096 {
+        println!("{} {} {} {}", mySqrt(i * 997), tribonacci(i % 38),
+                 rangeBitwiseAnd(i, i + i % 127), fib(i % 20));
+        i += 1;
+    }
+}

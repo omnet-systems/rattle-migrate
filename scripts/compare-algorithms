@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run only the seven reviewed C files, with no build steps from the input tree.
+set -euo pipefail
+checkout=$(realpath "${1:?pass a checkout of TheAlgorithms/C}")
+mode=${2:-rustc}
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/input"
+while read -r digest path; do
+    install -Dm644 "$checkout/$path" "$tmp/input/$path"
+done < examples/algorithms/sources.sha256
+(cd "$tmp/input" && sha256sum -c -) < examples/algorithms/sources.sha256
+python3 -m rattle_migrate "$tmp/input" "$tmp/out"
+units="$tmp/out/units"
+
+compare() {
+    cc -std=c11 -I "$tmp/input" "$1" -o "$tmp/original"
+    case "$mode" in
+        rustc) tail -n +2 "$2" | rustc --edition 2021 -A unused -A non_snake_case - -o "$tmp/port" ;;
+        native) scripts/native-build "$2" "$tmp/port" ;;
+        *) echo 'mode must be rustc or native' >&2; exit 2 ;;
+    esac
+    "$tmp/original" > "$tmp/reference"
+    "$tmp/port" > "$tmp/result"
+    cmp "$tmp/reference" "$tmp/result"
+    echo "Matched $(basename "$1") using $mode"
+}
+for path in math/armstrong_number.c project_euler/problem_{4,6}/sol.c; do
+    compare "$tmp/input/$path" "$units/$path/src/main.rt"
+done
+{
+    echo '#![dialect(Rust)]'
+    for number in 69 1137 201 509; do
+        tail -n +2 "$units/leetcode/src/$number.c/src/lib.rt"
+    done
+    cat examples/algorithms/driver.rt
+} > "$tmp/main.rt"
+compare examples/algorithms/driver.c "$tmp/main.rt"
+test "$(wc -l < "$tmp/result")" -eq 4096
+echo "All three programs and 16384 function results matched."
