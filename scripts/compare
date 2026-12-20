@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+python3 -m rattle_migrate examples/utf8/input "$tmp/generated"
+diff -ru examples/utf8/generated "$tmp/generated"
+cat "$tmp/generated/units/utf8.h/src/lib.rt" examples/utf8/driver.rt > "$tmp/main.rt"
+cc -std=c11 -Wall -Wextra -Werror examples/utf8/oracle.c -o "$tmp/oracle"
+case "${1:-rustc}" in
+  native) scripts/native-build "$tmp/main.rt" "$tmp/candidate" ;;
+  rustc) tail -n +2 "$tmp/main.rt" | rustc --edition 2021 -A unused - -o "$tmp/candidate" ;;
+  *) echo 'usage: scripts/compare [rustc|native]' >&2; exit 2 ;;
+esac
+"$tmp/oracle" > "$tmp/expected"
+"$tmp/candidate" > "$tmp/actual"
+cmp "$tmp/expected" "$tmp/actual"
+test "$(wc -l < "$tmp/actual")" -eq 65536
+echo "Matched all 65536 decoder cases (${1:-rustc})."

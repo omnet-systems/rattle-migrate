@@ -1,0 +1,11 @@
+fn main() {
+    let mut i = 0u32;
+    while i < 65536 {
+        let data = [(i >> 8) as u8, i as u8, (i * 37) as u8, (i * 71) as u8];
+        let mut point = 0u32;
+        let mut error = 0i32;
+        let rest = utf8_decode(&data, &mut point, &mut error);
+        println!("{} {} {}", point, error, data.len() - rest.len());
+        i += 1;
+    }
+}

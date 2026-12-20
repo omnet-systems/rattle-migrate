@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rattle-migrate"
+version = "0.1.0"
+description = "Translate a reviewable subset of C into the Rust dialect of Rattle"
+requires-python = ">=3.10"
+dependencies = ["pycparser>=3,<4"]
+license = {file = "LICENSE"}
+
+[project.scripts]
+rattle-migrate = "rattle_migrate.cli:main"
+
+[tool.setuptools]
+packages = ["rattle_migrate"]

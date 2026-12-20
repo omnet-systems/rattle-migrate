@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Compile one reviewed .rt entry point using the bootstrapped x86-64 Linux toolchain.
+set -eu
+src=$(realpath "$1")
+out=$(realpath "$2")
+cd "${RATTLE_ROOT:?set RATTLE_ROOT to the rattle/ directory containing bootstrap.sh}"
+"${RATTLE_COMPILER:-build/rattle}" build --unproved --crate-name app --output "$out" \
+  --library-crates core,os,access,heap,global,alloc,std \
+  core=library/core/src/lib.rt \
+  os=library/os/src/lib.rt,core \
+  access=library/access/src/lib.rt,core,os \
+  global=library/global/src/lib.rt,core \
+  alloc=library/alloc/src/lib.rt,core,global \
+  heap=library/heap/src/lib.rt,core,access,os \
+  std=library/std/src/lib.rt,core,access,alloc,global,heap,os \
+  "app=$src,core,std"

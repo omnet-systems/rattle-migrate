@@ -1,0 +1,26 @@
+#![dialect(Rust)]
+
+pub fn utf8_decode<'a>(buf: &'a [u8], c: &mut u32, e: &mut i32) -> &'a [u8] {
+    let lengths = [1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 1i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 2i8, 2i8, 2i8, 2i8, 3i8, 3i8, 4i8, 0i8];
+    let masks = [0i32, 127i32, 31i32, 15i32, 7i32];
+    let mins = [4194304u32, 0u32, 128u32, 2048u32, 65536u32];
+    let shiftc = [0i32, 18i32, 12i32, 6i32, 0i32];
+    let shifte = [0i32, 6i32, 4i32, 2i32, 0i32];
+    let mut s: &[u8] = buf;
+    let mut len: i32 = (lengths[((s[0i32 as usize] as i32) >> 3i32) as usize] as i32);
+    let mut next: &[u8] = (&(&s[(len as usize)..])[(((!(len != 0)) as i32) as usize)..]);
+    (*c) = ((((s[0i32 as usize] as i32) & masks[len as usize]) as u32) << 18i32);
+    (*c) = ((*c) | ((((s[1i32 as usize] as i32) & 63i32) as u32) << 12i32));
+    (*c) = ((*c) | ((((s[2i32 as usize] as i32) & 63i32) as u32) << 6i32));
+    (*c) = ((*c) | ((((s[3i32 as usize] as i32) & 63i32) as u32) << 0i32));
+    (*c) = ((*c) >> shiftc[len as usize]);
+    (*e) = ((((*c) < mins[len as usize]) as i32) << 6i32);
+    (*e) = ((*e) | (((((*c) >> 11i32) == 27u32) as i32) << 7i32));
+    (*e) = ((*e) | ((((*c) > 1114111u32) as i32) << 8i32));
+    (*e) = ((*e) | (((s[1i32 as usize] as i32) & 192i32) >> 2i32));
+    (*e) = ((*e) | (((s[2i32 as usize] as i32) & 192i32) >> 4i32));
+    (*e) = ((*e) | ((s[3i32 as usize] as i32) >> 6i32));
+    (*e) = ((*e) ^ 42i32);
+    (*e) = ((*e) >> shifte[len as usize]);
+    return next;
+}
