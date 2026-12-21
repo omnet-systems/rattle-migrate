@@ -128,6 +128,8 @@ def doctor(as_json, verify=False):
         "python": platform.python_version(),
         "rustfmt": bool(shutil.which("rustfmt")),
     }
+    if verify:
+        report.update(expected_rattle=bazel.RATTLE_REVISION, expected_bazel=bazel.BAZEL_VERSION)
     try:
         if platform.system() != "Linux" or platform.machine() != "x86_64":
             raise c.Rejected("this release targets x86-64 Linux")

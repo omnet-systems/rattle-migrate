@@ -1,0 +1,190 @@
+{
+  "version": "0.2.0",
+  "corpus": "TheAlgorithms/C@e5dad3fa8def3726ec850ca66a7f51521f8ad393",
+  "suite": "routines",
+  "manifest_sha256": "1e964c17da0300f54576df2d3abeb9fc6d98cab8387e35e5fb740583f2d3cebc",
+  "preinclude": "benchmarks/fixtures/host.inc",
+  "preinclude_sha256": "4bb88d05a91734398327d4c0c5311096d711d23f1f319605a780859e463dc131",
+  "frontend": "auto",
+  "mode": "lazy",
+  "units": 151,
+  "translated": 137,
+  "translated_with_repairs": 42,
+  "translated_with_warnings": 120,
+  "by_directory": {
+    "leetcode": {
+      "translated": 137,
+      "declarations": 0,
+      "review": 14
+    }
+  },
+  "repairs": {
+    "leetcode/src/1008.c": [
+      "leetcode/src/1008.c: zero-initialized allocated TreeNode node"
+    ],
+    "leetcode/src/108.c": [
+      "leetcode/src/108.c: zero-initialized allocated TreeNode node"
+    ],
+    "leetcode/src/109.c": [
+      "leetcode/src/109.c: zero-initialized allocated TreeNode node"
+    ],
+    "leetcode/src/1147.c": [
+      "leetcode/src/1147.c: used later definitions for forward calls to longestDecompositionDp"
+    ],
+    "leetcode/src/118.c": [
+      "leetcode/src/118.c: zero-initialized malloc storage for ans",
+      "leetcode/src/118.c: zero-initialized malloc storage for array row"
+    ],
+    "leetcode/src/1184.c": [
+      "leetcode/src/1184.c:11:15: warning: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]"
+    ],
+    "leetcode/src/1657.c": [
+      "leetcode/src/1657.c:1:7: warning: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]",
+      "qsort calls diff directly with typed elements instead of an incompatible C function pointer cast"
+    ],
+    "leetcode/src/17.c": [
+      "leetcode/src/17.c: zero-initialized malloc storage for combs",
+      "leetcode/src/17.c: zero-initialized malloc storage for array row"
+    ],
+    "leetcode/src/1838.c": [
+      "qsort calls compare directly with typed elements instead of an incompatible C function pointer cast",
+      "leetcode/src/1838.c: zero-initialized malloc storage for prefixSum"
+    ],
+    "leetcode/src/2.c": [
+      "leetcode/src/2.c: zero-initialized allocated ListNode node"
+    ],
+    "leetcode/src/2130.c": [
+      "leetcode/src/2130.c: zero-initialized malloc storage for arr"
+    ],
+    "leetcode/src/2256.c": [
+      "leetcode/src/2256.c:28:28: warning: absolute value function 'abs' given an argument of type 'long' but has parameter of type 'int' which may cause truncation of value [-Wabsolute-value]"
+    ],
+    "leetcode/src/2279.c": [
+      "qsort calls compare directly with typed elements instead of an incompatible C function pointer cast"
+    ],
+    "leetcode/src/236.c": [
+      "leetcode/src/236.c: zero-initialized allocated ListItem node"
+    ],
+    "leetcode/src/242.c": [
+      "leetcode/src/242.c:9:38: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "leetcode/src/242.c:11:38: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "leetcode/src/242.c: zero-initialized local storage cnt_s before use",
+      "leetcode/src/242.c: zero-initialized local storage cnt_t before use"
+    ],
+    "leetcode/src/274.c": [
+      "qsort calls diff directly with typed elements instead of an incompatible C function pointer cast"
+    ],
+    "leetcode/src/32.c": [
+      "leetcode/src/32.c: used later definitions for forward calls to getEndValidIndex"
+    ],
+    "leetcode/src/37.c": [
+      "leetcode/src/37.c: zero-initialized malloc storage for result"
+    ],
+    "leetcode/src/38.c": [
+      "leetcode/src/38.c: zero-initialized malloc storage for arr",
+      "leetcode/src/38.c: moved variable-length array newArr to a zero-initialized vector",
+      "leetcode/src/38.c: bounded strcpy by its destination"
+    ],
+    "leetcode/src/387.c": [
+      "leetcode/src/387.c:5:40: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "leetcode/src/387.c:5:52: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "leetcode/src/387.c:8:16: warning: array subscript is of type 'char' [-Wchar-subscripts]"
+    ],
+    "leetcode/src/4.c": [
+      "leetcode/src/4.c: moved variable-length array v to a zero-initialized vector"
+    ],
+    "leetcode/src/42.c": [
+      "leetcode/src/42.c: zero-initialized malloc storage for rightMaxStack"
+    ],
+    "leetcode/src/442.c": [
+      "leetcode/src/442.c: zero-initialized malloc storage for retArr"
+    ],
+    "leetcode/src/45.c": [
+      "leetcode/src/45.c: zero-initialized malloc storage for queue",
+      "leetcode/src/45.c: zero-initialized malloc storage for nextQueue"
+    ],
+    "leetcode/src/485.c": [
+      "leetcode/src/485.c:1:11: warning: parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]",
+      "leetcode/src/485.c:1:9: warning: parameter 'a' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]",
+      "leetcode/src/485.c:1:5: warning: a function definition without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]"
+    ],
+    "leetcode/src/5.c": [
+      "leetcode/src/5.c: zero-initialized malloc storage for s_longest"
+    ],
+    "leetcode/src/50.c": [
+      "leetcode/src/50.c:10:11: warning: & has lower precedence than >; > will be evaluated first [-Wparentheses]"
+    ],
+    "leetcode/src/617.c": [
+      "leetcode/src/617.c: zero-initialized allocated TreeNode node"
+    ],
+    "leetcode/src/62.c": [
+      "leetcode/src/62.c: moved variable-length array dp to a zero-initialized vector"
+    ],
+    "leetcode/src/63.c": [
+      "leetcode/src/63.c: moved variable-length array paths to a zero-initialized vector"
+    ],
+    "leetcode/src/647.c": [
+      "leetcode/src/647.c: used later definitions for forward calls to countPalin"
+    ],
+    "leetcode/src/66.c": [
+      "leetcode/src/66.c: zero-initialized malloc storage for newdigit"
+    ],
+    "leetcode/src/684.c": [
+      "leetcode/src/684.c: zero-initialized malloc storage for result"
+    ],
+    "leetcode/src/701.c": [
+      "leetcode/src/701.c: zero-initialized allocated TreeNode node"
+    ],
+    "leetcode/src/771.c": [
+      "leetcode/src/771.c:11:39: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "leetcode/src/771.c:14:46: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "leetcode/src/771.c: zero-initialized local storage cnt before use"
+    ],
+    "leetcode/src/8.c": [
+      "leetcode/src/8.c: zero-initialized local storage numberBuffer before use"
+    ],
+    "leetcode/src/901.c": [
+      "leetcode/src/901.c: zero-initialized allocated stack node",
+      "leetcode/src/901.c: zero-initialized malloc storage for result"
+    ],
+    "leetcode/src/905.c": [
+      "leetcode/src/905.c: zero-initialized malloc storage for retArr"
+    ],
+    "leetcode/src/94.c": [
+      "leetcode/src/94.c: zero-initialized malloc storage for res"
+    ],
+    "leetcode/src/953.c": [
+      "leetcode/src/953.c: moved variable-length array charorder to a zero-initialized vector"
+    ],
+    "leetcode/src/979.c": [
+      "leetcode/src/979.c: zero-initialized malloc storage for result"
+    ],
+    "leetcode/src/98.c": [
+      "leetcode/src/98.c:19:9: warning: '&&' within '||' [-Wlogical-op-parentheses]"
+    ]
+  },
+  "review": {
+    "leetcode/src/12.c": "leetcode/src/12.c: intToRoman: bind the returned buffer to a local variable before using it",
+    "leetcode/src/124.c": "Clang: leetcode/src/124.c:32:40: error: expected ';' at end of declaration",
+    "leetcode/src/173.c": "leetcode/src/173.c: TraverseAndAssign: expected pointer to bounded storage",
+    "leetcode/src/19.c": "leetcode/src/19.c: removeNthFromEnd: node links require a heap node of the same type",
+    "leetcode/src/21.c": "Clang: leetcode/src/21.c:56:18: error: redefinition of 'mergeTwoLists'",
+    "leetcode/src/215.c": "Clang: leetcode/src/215.c:1:52: error: incompatible integer to pointer conversion returning 'int' from a function with result type 'int *' [-Wint-conversion]",
+    "leetcode/src/2482.c": "leetcode/src/2482.c: onesMinusZeros: only direct, uniquely owned row allocations are supported",
+    "leetcode/src/278.c": "leetcode/src/278.c: firstBadVersion: line 10: no safe implementation for isBadVersion; include its definition with --project or port the call",
+    "leetcode/src/28.c": "Clang: leetcode/src/28.c:81:5: error: redefinition of 'strStr'",
+    "leetcode/src/3.c": "Clang: leetcode/src/3.c:37:5: error: redefinition of 'lengthOfLongestSubstring'",
+    "leetcode/src/35.c": "Clang: leetcode/src/35.c:18:5: error: redefinition of 'searchInsert'",
+    "leetcode/src/520.c": "Clang: leetcode/src/520.c:34:6: error: redefinition of 'detectCapitalUse'",
+    "leetcode/src/704.c": "Clang: leetcode/src/704.c:26:5: error: redefinition of 'search'",
+    "leetcode/src/977.c": "Clang: leetcode/src/977.c:26:6: error: redefinition of 'sortedSquares'"
+  },
+  "native": {
+    "status": "passed",
+    "targets": 137,
+    "exit_code": 0,
+    "failed": [],
+    "unconfirmed": [],
+    "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+  }
+}

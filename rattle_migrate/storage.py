@@ -2,7 +2,8 @@
 
 from dataclasses import replace
 
-from .model import children, fail, ref, strip
+from .c import Rejected
+from .model import children, fail, has_side_effects, is_null, ref, strip, walk
 from .values import Pointer
 
 ALLOCATE = """fn c_allocate<T: Copy>(data: &mut Vec<T>, count: u64, width: u64, zero: T) -> Option<usize> {
@@ -32,6 +33,56 @@ def allocation(ctx, node):
     return None
 
 
+def loop_root(ctx, source):
+    """Find an already-live root without evaluating any offsets or calls."""
+    source = strip(source)
+    if source.get("opcode") == "&":
+        target = strip(children(source)[0])
+        if target.get("kind") == "ArraySubscriptExpr":
+            source = children(target)[0]
+        else:
+            key = ref(target).get("id")
+            if key in ctx.names and ctx.types.of(target).numeric:
+                return Pointer(ctx.names[key], ctx.types.of(target), scalar=True)
+            return None
+    elif source.get("opcode") in ("+", "-") and source.get("kind") == "BinaryOperator":
+        left, right = children(source)
+        source = left if ctx.types.of(left).tag == "ptr" else right
+    obj = ref(source)
+    key = obj.get("id")
+    if key in ctx.pointers:
+        p = ctx.pointers[key]
+        return p if p.base and not p.row and not p.node else None
+    if key in ctx.names:
+        t = ctx.types.of(obj)
+        if t.tag in ("array", "vla"):
+            return Pointer(ctx.names[key], t.item)
+    return None
+
+
+def seed_loop_cursors(ctx, parts):
+    """A null cursor on entry may be non-null on later trips round the loop."""
+    empty = {key for key, p in ctx.pointers.items() if not p.base}
+    if not empty:
+        return
+    roots = {}
+    for part in parts:
+        for node in walk(part):
+            if node.get("opcode") != "=":
+                continue
+            lhs, rhs = children(node)
+            key = ref(lhs).get("id")
+            if key in empty and not is_null(rhs):
+                roots.setdefault(key, set()).add(loop_root(ctx, rhs))
+    for key, candidates in roots.items():
+        p = ctx.pointers[key]
+        root = next(iter(candidates)) if len(candidates) == 1 else None
+        if root and root.item.plain() == p.item.plain() and (not root.item.const or p.item.const):
+            ctx.pointers[key] = replace(p, base=root.base, scalar=root.scalar)
+        else:
+            ctx.pointers[key] = replace(p, carried=True)
+
+
 def allocate(ctx, node, info):
     key, args = info
     t = ctx.types.of(node)
@@ -48,6 +99,8 @@ def allocate(ctx, node, info):
     if key == "realloc" and len(args) == 2:
         previous = ctx.ptr(args[0])
         if not previous.base:
+            if previous.carried:
+                fail(node, "realloc of a loop-carried cursor needs a known allocation")
             allocated = allocate(ctx, node, ("malloc", args[1:]))
             return replace(
                 allocated, position=f"{{ let _ = {previous.option}; {allocated.option} }}"
@@ -97,21 +150,102 @@ def allocate(ctx, node, info):
     )
 
 
-def row_place(ctx, node):
+def owned_element(types, item):
+    if types.is_node(item):
+        return "CNodeId"
+    if item.tag == "ptr":
+        if not item.item.numeric:
+            raise Rejected("owned rows need numeric elements")
+        return f"Option<Vec<{item.item.rust}>>"
+    return item.rust
+
+
+def row_place(ctx, node, *, readonly=False):
     node = strip(node, ("ImplicitCastExpr", "CStyleCastExpr", "ParenExpr"))
     if (
-        node.get("kind") != "ArraySubscriptExpr"
+        not (
+            node.get("kind") == "ArraySubscriptExpr"
+            or node.get("opcode") == "*"
+            and node.get("kind") == "UnaryOperator"
+        )
         or ctx.types.of(node).tag != "ptr"
         or ctx.types.is_node(ctx.types.of(node))
     ):
         return None
-    table, subscript = children(node)
+    table, *subscript = children(node)
     if ctx.argv and ref(table).get("id") == ctx.argv:
         return None
     table = ctx.ptr(table)
     if table.item.tag != "ptr" or not table.item.item.numeric:
         fail(node, "unsupported row element")
-    return table.element(ctx.val(subscript))
+    if readonly:
+        table = replace(table, item=replace(table.item, const=True))
+    return table.element(ctx.val(subscript[0]) if subscript else None)
+
+
+def row_pointer(ctx, n, row):
+    if has_side_effects(n):
+        fail(n, "row selection with side effects needs a named index")
+    return Pointer(
+        f'({row}).as_mut().expect("missing C row")',
+        ctx.types.of(n).item,
+        f"({row}).as_ref().map(|_| 0usize)",
+        row=True,
+    )
+
+
+def stable_row_parameters(fn, signature):
+    """Prove that a table can only be indexed or forwarded to itself.
+
+    A live borrow of a row across a recursive call would exclude access to
+    the rest of the table. Retain its index instead, but only if the row
+    slots cannot be reassigned, freed or passed to another function.
+    """
+    tables = {
+        arg["id"]: i
+        for i, arg in enumerate(children(fn, "ParmVarDecl"))
+        if signature.params[i].tag == "ptr" and signature.params[i].item.tag == "ptr"
+    }
+    if not tables:
+        return set()
+    seen = {key: set() for key in tables}
+    safe, recursive = set(), set()
+    for part in walk(fn):
+        kind = part.get("kind")
+        if kind == "DeclRefExpr":
+            key = ref(part).get("id")
+            if key in tables:
+                seen[key].add(part["id"])
+        elif kind == "CallExpr":
+            target, *args = children(part)
+            if ref(target).get("id") == fn["id"]:
+                for i, arg in enumerate(args):
+                    key = ref(arg).get("id")
+                    if tables.get(key) == i:
+                        safe.add(strip(arg)["id"])
+                        recursive.add(key)
+        elif kind == "ArraySubscriptExpr" or (kind == "VarDecl" and part.get("init")):
+            row = strip(children(part)[0])
+            if row.get("kind") == "ArraySubscriptExpr":
+                source = strip(children(row)[0])
+                if ref(source).get("id") in tables:
+                    safe.add(source["id"])
+    return {key for key in recursive if seen[key].issubset(safe)}
+
+
+def captured_row(ctx, source, var, item):
+    table, index = children(source)
+    key = ref(table).get("id")
+    if key not in ctx.stable_rows:
+        return None
+    row = ctx.fresh("row")
+    cursor = ctx.pointers[key]
+    offset = ctx.val(index)
+    actual = cursor.shifted(offset).index if cursor.position else f"({offset}) as usize"
+    slot = f"{cursor.base}[{row}]"
+    method = "as_ref" if item.const else "as_mut"
+    pointer = Pointer(f'{slot}.{method}().expect("missing C row")', item, var)
+    return pointer, (f"let {row} = {actual}; let mut {var} = {slot}.as_ref().map(|_| 0usize);")
 
 
 def set_row(ctx, lhs, rhs):
@@ -152,6 +286,44 @@ def release(ctx, node):
         f'{{ if let Some(c_pos) = {var} {{ assert!(c_pos == 0, "free of interior pointer"); '
         f"drop({p.base}); {var} = None; }} }}"
     )
+
+
+def move_after_free(ctx, previous, assignment):
+    """Recognize free(a); a=b; when both names uniquely own a vector.
+
+    In a loop this changes the allocation at run time. Changing the cursor's
+    origin during translation would leave the next iteration reading a.
+    """
+    if (
+        not previous
+        or previous.get("kind") != "CallExpr"
+        or assignment.get("opcode") != "="
+        or ctx.unit.symbol("free") in ctx.program.functions
+    ):
+        return None
+    callee, *args = children(previous)
+    if ref(callee).get("name") != "free" or len(args) != 1:
+        return None
+    lhs, rhs = children(assignment)
+    dest, source = ref(lhs).get("id"), ref(rhs).get("id")
+    if dest != ref(args[0]).get("id") or source == dest:
+        return None
+    a, b = ctx.pointers.get(dest), ctx.pointers.get(source)
+    if (
+        not a
+        or not b
+        or a.item != b.item
+        or a.node
+        or b.node
+        or a.base != ctx.owners.get(dest)
+        or b.base != ctx.owners.get(source)
+        or any(
+            p.base in (a.base, b.base) for k, p in ctx.pointers.items() if k not in (dest, source)
+        )
+    ):
+        return None
+    ctx.warn("Moved a uniquely owned allocation after freeing its predecessor.")
+    return f"{a.base} = {b.base}; {a.position} = {b.position};"
 
 
 def memory(ctx, n, key, args):

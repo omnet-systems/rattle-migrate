@@ -1,0 +1,22 @@
+fn main() {
+    use std::io::Read;
+    let mut input = Vec::new();
+    std::io::stdin().read_to_end(&mut input).unwrap();
+    for data in input.chunks_exact(64) {
+        let n = (data[63] % 64) as u64;
+        let cap = (data[62] % 132) as u64;
+        let mut out = [0x5au8; 132];
+        let required = csv_write(None, 0, Some(data), n);
+        let empty = csv_write(Some(&mut out), cap, None, n);
+        let used = if data[61] & 1 != 0 {
+            csv_write(Some(&mut out), cap, Some(data), n)
+        } else {
+            csv_write2(Some(&mut out), cap, Some(data), n, data[60])
+        };
+        print!("{} {} {} ", required, empty, used);
+        for &b in &out {
+            print!("{:02x}", b);
+        }
+        println!();
+    }
+}

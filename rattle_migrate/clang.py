@@ -116,10 +116,17 @@ class Parser:
         command, resource = compiler()
         self.resource = resource
         self.recover = not options.strict
+        self.snippet = self.recover and not options.project
+        self.documented_types = self.snippet and not options.headers
         self.compiler = command
         self.map = tempfile.TemporaryDirectory(prefix="rattle-includes-")
         vfs = Path(self.map.name) / "vfs.json"
-        vfs.write_text(json.dumps(overlay(root, resource)), encoding="utf8")
+        self.forward = Path(self.map.name) / "forward.h"
+        mapping = overlay(root, resource)
+        mapping["roots"].append(
+            {"type": "file", "name": str(self.forward), "external-contents": str(self.forward)}
+        )
+        vfs.write_text(json.dumps(mapping), encoding="utf8")
         self.command = [
             *command,
             "--no-default-config",
@@ -155,11 +162,30 @@ class Parser:
         flags = (config or self.default).command(self.root)
         rel = path.relative_to(self.root).as_posix()
         added = set()
-        for attempt in range(5):
-            result, diagnostics, messages = self.run(
-                rel, flags + headers.flags(added, self.resource)
-            )
+        declarations = {}
+        record = None
+        for attempt in range(7):
+            includes = []
+            if self.snippet and self.default.standard.startswith("gnu"):
+                # Accept Clang's legacy C integer declarations only with
+                # a reported diagnostic, never for a strict project.
+                includes.append("-Wno-error=implicit-int")
+            if added or declarations or record:
+                lines = headers.preamble(added, flags + self.flags)
+                lines.extend(declarations.values())
+                if record:
+                    lines.append(record)
+                self.forward.write_text("\n".join(lines) + "\n", encoding="utf8")
+                includes.extend(["-include", str(self.forward)])
+            result, diagnostics, messages = self.run(rel, flags + includes)
             if result.returncode == 0:
+                if record:
+                    messages.insert(0, f"{rel}: supplied documented host declaration {record}")
+                if declarations:
+                    names = ", ".join(sorted(declarations))
+                    messages.insert(
+                        0, f"{rel}: used later definitions for forward calls to {names}"
+                    )
                 if added:
                     names = ", ".join(f"<{name}.h>" for name in sorted(added))
                     messages.insert(
@@ -168,7 +194,16 @@ class Parser:
                 return self.nodes(result.stdout), messages
             errors = [s for s in messages if "error:" in s]
             more = headers.missing(errors) - added
-            if not self.recover or not more or attempt == 4:
+            if self.recover and not more and attempt < 6 and result.stdout:
+                if self.documented_types and not record and any("incomplete" in e for e in errors):
+                    record = headers.documented_record(path.read_text(encoding="utf8"), errors)
+                    if record:
+                        continue
+                forward = headers.prototypes(errors, self.nodes(result.stdout), rel)
+                if forward.keys() - declarations.keys():
+                    declarations.update(forward)
+                    continue
+            if not self.recover or not more or attempt == 6:
                 raise Rejected(
                     "Clang: "
                     + (errors or messages or diagnostics.splitlines() or ["parse failed"])[0]
@@ -189,6 +224,8 @@ class Parser:
         except subprocess.TimeoutExpired:
             raise Rejected("Clang parsing timed out") from None
         diagnostics = result.stderr.decode("utf8", "replace").replace(str(self.root) + "/", "")
+        diagnostics = diagnostics.replace(str(self.forward), "<inferred-declarations>")
+        diagnostics = diagnostics.replace(str(self.resource / "include") + "/", "<clang>/")
         messages = [s for s in diagnostics.splitlines() if "error:" in s or "warning:" in s]
         return result, diagnostics, messages
 
@@ -209,4 +246,6 @@ class Parser:
             )
             if n["local"]:
                 n["source"] = current.relative_to(self.root).as_posix()
+            elif current == self.forward and n.get("kind") == "RecordDecl":
+                n["local"] = True
         return nodes

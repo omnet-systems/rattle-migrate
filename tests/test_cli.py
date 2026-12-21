@@ -190,3 +190,43 @@ int use(void){return STEP;}
         with patch.object(cli.bazel, "toolchain"), patch.object(cli.bazel, "build", stub_build):
             files = cli.translate(self.src, self.root / "out", options=Options(verify=True))
         self.assertEqual([x["native_build"] for x in files], ["unconfirmed", "failed"])
+
+    def test_native_doctor_names_expected_revisions(self):
+        import os
+
+        result = subprocess.run(
+            [sys.executable, "-m", "rattle_migrate", "--doctor", "--verify", "--json"],
+            text=True,
+            capture_output=True,
+            timeout=20,
+            env={**os.environ, "BAZEL": str(self.root / "absent")},
+        )
+        from rattle_migrate import bazel
+
+        self.assertEqual(result.returncode, 2)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["expected_rattle"], bazel.RATTLE_REVISION)
+        self.assertEqual(report["expected_bazel"], bazel.BAZEL_VERSION)
+
+    def test_share_local_proof_cache_only_when_requested(self):
+        import os
+        from unittest.mock import patch
+
+        from rattle_migrate import bazel
+
+        target = "//units/a:port"
+        for configured in (True, False):
+            cache = self.root / "cache dir"
+            env = {"RATTLE_BAZEL_CACHE": str(cache)} if configured else {}
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(bazel, "toolchain", return_value=("bazel", self.src)),
+                patch.object(bazel.subprocess, "run") as run,
+            ):
+                bazel.build(self.root, [target])
+                command = run.call_args.args[0]
+                flags = [x for x in command if x.startswith("--disk_cache=")]
+                self.assertEqual(flags, [f"--disk_cache={cache}/actions"] if configured else [])
+                self.assertIn(target, command)
+                self.assertIn("--ignore_all_rc_files", command)

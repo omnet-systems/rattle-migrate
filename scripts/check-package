@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Build an sdist and a wheel, then test the installed CLI outside the checkout."""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def require(condition, description):
+    if not condition:
+        raise SystemExit(description)
+
+
+def inspect_archives(sdist, wheel):
+    with tarfile.open(sdist) as source:
+        included = {name.partition("/")[2] for name in source.getnames()}
+        for name in (
+            "tests/harness.py",
+            "skills/rattle-port/SKILL.md",
+            "scripts/check",
+            "scripts/check-package",
+            "examples/sensors/input/main.c",
+            "examples/inih/input/LICENSE.txt",
+            "examples/utf8/input/UNLICENSE",
+        ):
+            require(name in included, f"missing {name} in source archive")
+    with zipfile.ZipFile(wheel) as package:
+        for relative in (
+            Path("rattle_migrate/rattle-port.md"),
+            *Path("rattle_migrate/runtime").glob("*.rt"),
+        ):
+            require(
+                package.read(str(relative)) == relative.read_bytes(), f"wheel differs at {relative}"
+            )
+        require(
+            any(path.endswith("/licenses/LICENSE") for path in package.namelist()),
+            "wheel lacks license",
+        )
+        require(
+            not any(
+                path.startswith(("tests/", "examples/", "build/")) for path in package.namelist()
+            ),
+            "unexpected developer files in wheel",
+        )
+
+
+def smoke(wheel, python, folder):
+    folder.mkdir()
+    env = os.environ.copy()
+    for key in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME"):
+        env.pop(key, None)
+    env.setdefault("UV_LINK_MODE", "copy")
+
+    def run(*command, **kwargs):
+        return subprocess.check_output(command, cwd=folder, env=env, timeout=180, **kwargs)
+
+    run("uv", "venv", "--python", python, "venv")
+    bin_path = folder / "venv/bin"
+    run("uv", "pip", "install", "--python", bin_path / "python", f"{wheel}[clang]")
+    env["PATH"] = str(bin_path) + os.pathsep + env["PATH"]
+    cli = bin_path / "rattle-migrate"
+    report = json.loads(run(cli, "--doctor", "--json"))
+    require(report["ready"], "installed doctor failed")
+    require(report["version"] in wheel.name, "installed version mismatch")
+    version = (
+        run(
+            bin_path / "python",
+            "-I",
+            "-c",
+            "import rattle_migrate, importlib.metadata; "
+            "print(importlib.metadata.version('rattle-migrate'))",
+        )
+        .decode()
+        .strip()
+    )
+    require(report["version"] == version, "metadata version mismatch")
+    for agent, name in (("codex", ".agents"), ("claude", ".claude")):
+        run(cli, "--install-skill", agent, folder)
+        skill = folder / name / "skills/rattle-port/SKILL.md"
+        require(
+            skill.read_bytes() == (ROOT / "skills/rattle-port/SKILL.md").read_bytes(),
+            "skill mismatch",
+        )
+    sensors = ROOT / "examples/sensors/input"
+    data = run(cli, sensors, "sensors", "--mode", "error", "--project", "--bazel", "--json")
+    require(data == (folder / "sensors/report.json").read_bytes(), "JSON output differs from file")
+    (item,) = json.loads(data)["files"]
+    require(
+        item["status"] == "translated" and not item.get("repairs"), "sensor project needed a repair"
+    )
+    require(item["bazel_target"] == "//units/project:port", "missing Bazel target")
+    code = (folder / "sensors" / item["output"]).read_bytes()
+    dialect, body = code.split(b"\n", 1)
+    require(dialect == b"#![dialect(Rust)]", "missing Rust dialect marker")
+    run("cc", "-std=c11", "-O2", *sorted(sensors.glob("*.c")), "-o", "original")
+    run(
+        "rustc",
+        "--edition",
+        "2021",
+        "-Funsafe_code",
+        "-Coverflow-checks=yes",
+        "-Awarnings",
+        "-",
+        "-o",
+        "port",
+        input=body,
+    )
+    expected = run("./original")
+    require(
+        len(expected.splitlines()) == 3 and expected == run("./port"),
+        "installed sensor comparison failed",
+    )
+    run(cli, ROOT / "examples/inih/input", "ini", "--project", "--function", "ini_parse_stream")
+    print(f"Wheel {version} passed with Python {report['python']}.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--python", action="append", help="Python for a clean environment, repeatable"
+    )
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    with TemporaryDirectory(prefix="rattle-package-") as directory:
+        tmp = Path(directory)
+        artifacts = tmp / "artifacts"
+        subprocess.run(["uv", "build", "--out-dir", artifacts], check=True, timeout=240)
+        (wheel,) = artifacts.glob("*.whl")
+        (sdist,) = artifacts.glob("*.tar.gz")
+        inspect_archives(sdist, wheel)
+        for index, python in enumerate(args.python or [sys.executable]):
+            smoke(wheel, python, tmp / str(index))
+        destination = ROOT / "dist"
+        destination.mkdir(exist_ok=True)
+        for file in (sdist, wheel):
+            shutil.copy2(file, destination)
+            print("Checked", "dist/" + file.name)
+
+
+if __name__ == "__main__":
+    main()

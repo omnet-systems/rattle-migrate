@@ -4,10 +4,12 @@ import math
 import re
 from dataclasses import replace
 
-from . import callbacks, library, nodes, storage
-from .c import Rejected
+from . import callbacks, initialization, library, nodes, storage
+from .c import Rejected, common
 from .model import (
     INT,
+    CursorGroup,
+    Type,
     children,
     fail,
     has_side_effects,
@@ -30,9 +32,14 @@ class Lower:
         self.locals = {}
         self.used = set(program.functions)
         self.pointers = {}
+        self.indirect = {}
         self.owners = {}
         self.allocation_errors = set()
         self.owned_buffers = set()
+        self.address_taken = set()
+        self.reservations = {}
+        self.pushes = {}
+        self.initializers = {}
         self.rebindings = set()
         self.params = []
         self.argv = None
@@ -64,8 +71,13 @@ class Lower:
         self.signature = sig = self.program.signatures[key]
         body = children(n, "CompoundStmt")[0]
         self.rebindings = rebind_sites(body)
+        self.stable_rows = storage.stable_row_parameters(n, sig)
         changed = set()
         for x in walk(body):
+            if x.get("kind") == "UnaryOperator" and x.get("opcode") == "&":
+                item = ref(x["inner"][0])
+                if item.get("id"):
+                    self.address_taken.add(item["id"])
             if (
                 x.get("opcode") in ("=", "++", "--", "&")
                 or x.get("kind") == "CompoundAssignOperator"
@@ -96,7 +108,7 @@ class Lower:
             t = callbacks.parameter(self.program, key, i, sig.borrow_type(i))
             if key in self.program.comparisons:
                 self.sort_inputs.add(arg["id"])
-            self.locals[arg.get("name")] = (var, t)
+            self.locals[arg.get("name")] = (var, t, arg["id"])
             if key == "c_entry" and i == 1:
                 self.argv = arg["id"]
                 self.params.append(var)
@@ -117,11 +129,26 @@ class Lower:
                     "Opaque C contexts become byte slices. Only pass them to compatible safe callbacks."
                 )
             self.params.append(var)
-            group_id = next((j for j, ids in enumerate(shared) if i in ids), None)
+            if sig.consumes == i:
+                self.warn(f"{n['name']} consumes the optional vector {var} by value")
+                pos = self.fresh("position")
+                params.append(f"{var}: Option<Vec<{t.item.rust}>>")
+                preamble.append(
+                    f"let (mut {var}, mut {pos}) = match {var} {{ "
+                    "Some(c_data) => (c_data, Some(0usize)), None => (Vec::new(), None) };"
+                )
+                self.pointers[arg["id"]] = Pointer(var, t.item, pos)
+                self.owned_buffers.add(var)
+                continue
+            group_id = next((j for j, group in enumerate(shared) if i in group.slots), None)
             if group_id is not None:
-                self.pointers[arg["id"]] = Pointer(f"c_shared_{group_id}", t.item, var)
-                self.params[i] = f"c_shared_{group_id}"
-                params.append(f"mut {var}: Option<usize>")
+                base = self.params[i] = f"c_shared_{group_id}"
+                if i in shared[group_id].indirect:
+                    self.indirect[arg["id"]] = Pointer(base, t.item.item, f"(*{var})")
+                    params.append(f"{var}: &mut Option<usize>")
+                else:
+                    self.pointers[arg["id"]] = Pointer(base, t.item, var)
+                    params.append(f"mut {var}: Option<usize>")
                 continue
             if t.tag == "ptr":
                 pos = ""
@@ -140,11 +167,8 @@ class Lower:
             elif arg["id"] in changed or t.tag in self.types.records:
                 var = "mut " + var
             params.append(f"{var}: {param}")
-        for j, ids in enumerate(shared):
-            param = next(
-                (sig.borrow_type(i) for i in ids if not sig.borrow_type(i).item.const),
-                sig.borrow_type(ids[0]),
-            )
+        for j, group in enumerate(shared):
+            param = group.parameter(sig, group.backing(sig))
             params.append(f"c_shared_{j}: {param.rust}")
         if key in self.program.stateful:
             params.append("c_state: &mut CState")
@@ -154,8 +178,15 @@ class Lower:
             ret = "Option<&'static [i8]>"
             self.warn(f"{n['name']} returns an optional read-only string literal")
         elif sig.storage == "owned":
-            ret = f"Option<Vec<{sig.result.item.rust}>>"
+            ret = f"Option<Vec<{storage.owned_element(self.types, sig.result.item)}>>"
             self.warn(f"{n['name']} transfers ownership of an optional vector")
+        elif sig.storage == "mixed":
+            self.program.helper("result")
+            ret = f"Option<CBufferResult<{storage.owned_element(self.types, sig.result.item)}>>"
+            self.warn(
+                f"{n['name']} returns null, an offset into {self.params[sig.origin]}, "
+                "or an owned vector. Match the CBufferResult variant before use."
+            )
         elif sig.result.tag == "ptr":
             ret = "Option<usize>"
             origin = sig.storage or self.params[sig.origin]
@@ -252,6 +283,8 @@ class Lower:
                 return place
             if key in self.pointers:
                 return self.pointers[key]
+            if key in self.indirect:
+                fail(n, "only direct dereference of a borrowed cursor is supported")
             if key in self.names:
                 return self.names[key]
             fail(n, "unknown binding " + obj["name"])
@@ -314,18 +347,23 @@ class Lower:
                 )
             row = storage.row_place(self, n)
             if row:
-                if has_side_effects(b):
-                    fail(n, "row selection with side effects needs a named index")
-                return Pointer(
-                    f'({row}).as_mut().expect("missing C row")',
-                    self.types.of(n).item,
-                    f"({row}).as_ref().map(|_| 0usize)",
-                    row=True,
-                )
+                return storage.row_pointer(self, n, row)
             if self.types.of(a).tag != "ptr":
                 a, b = b, a
+            if self.types.of(n).numeric and strip(a).get("kind") == "ArraySubscriptExpr":
+                slot = storage.row_place(self, a)
+                if slot:
+                    # Immediate double indexing uses the row expression once,
+                    # even if the subscript contains a function call.
+                    return f'({slot}).as_mut().expect("missing C row")[({self.val(b)}) as usize]'
             return self.ptr(a).element(self.val(b))
         if k == "MemberExpr":
+            if n.get("isArrow") and self.types.of(n).numeric:
+                base = strip(args[0])
+                info = storage.allocation(self, base)
+                if base["kind"] == "CallExpr" and info and info[0] == "owned":
+                    data = self.call(base, transfer=True)
+                    return f'({data}).expect("missing returned record")[0].{ident(n["name"])}'
             place = nodes.member(self, n)
             if self.types.is_node(self.types.of(n)):
                 return nodes.pointer(self.types.of(n).item, f"({place}).optional()")
@@ -337,16 +375,26 @@ class Lower:
                 else self.types.of(args[0])
             )
             if t.tag == "vla":
+                element = t.item
+                while element.tag == "vla":
+                    element = element.item
                 if n["name"] == "alignof":
-                    return f"(std::mem::align_of::<{t.item.rust}>() as u64)"
+                    return f"(std::mem::align_of::<{element.rust}>() as u64)"
                 if n["name"] != "sizeof" or not args:
                     fail(n, "unsupported variable-length size query")
                 if "argType" in n:
+                    if t.item.tag == "vla" or len(args) != 1:
+                        fail(n, "multidimensional array type needs a named instance")
                     count = self.vla_count(self.val(args[0]))
                 else:
-                    count = f"({self.val(args[0])}).len()"
+                    base = self.val(args[0])
+                    count = f"({base}).len()"
+                    if t.item.tag == "vla":
+                        if has_side_effects(args[0]) or t.item.item.tag == "vla":
+                            fail(n, "matrix size requires a stable two-dimensional array")
+                        count += f'.checked_mul(({base})[0].len()).expect("array size overflow")'
                 return (
-                    f"(({count}) as u64).checked_mul(std::mem::size_of::<{t.item.rust}>() as u64)"
+                    f"(({count}) as u64).checked_mul(std::mem::size_of::<{element.rust}>() as u64)"
                     '.expect("variable-length array size overflow")'
                 )
             if t.contains_pointer:
@@ -405,6 +453,12 @@ class Lower:
                 fail(n, "address selection with side effects needs a named cursor")
             return Pointer(self.val(arg), self.types.of(arg), scalar=True)
         if op == "*":
+            slot = self.indirect.get(ref(arg).get("id"))
+            if slot:
+                return slot
+            row = storage.row_place(self, n)
+            if row:
+                return storage.row_pointer(self, n, row)
             return self.ptr(arg).element()
         if op == "!":
             return f"((!{self.condition(arg)}) as i32)"
@@ -431,6 +485,36 @@ class Lower:
             raise Rejected("pointers have different storage origins")
         return left if left.base else right
 
+    def constrain_origin(self, expr, pointer, other):
+        """A cursor initially NULL can carry a nonzero offset around a loop."""
+        if pointer.base or pointer.position == "None":
+            return
+        value = strip(expr)
+        while value.get("opcode") == ",":
+            value = strip(children(value)[1])
+        if (
+            is_null(expr)
+            or is_null(value)
+            or value.get("kind") == "IntegerLiteral"
+            and value.get("value") == "0"
+        ):
+            return
+        key = ref(expr).get("id")
+        if (
+            not other.base
+            or other.row
+            or other.node
+            or key not in self.pointers
+            or self.pointers[key] != pointer
+            or pointer.item.plain() != other.item.plain()
+            or other.item.const
+            and not pointer.item.const
+        ):
+            fail(expr, "cannot compare cursors with unknown storage origins")
+        other.check_capture()
+        # Subsequent assignments on a back edge must agree with this origin.
+        self.pointers[key] = replace(pointer, base=other.base, scalar=other.scalar)
+
     def binary(self, n, a, b):
         op = n["opcode"]
         if op in ("&&", "||"):
@@ -450,18 +534,34 @@ class Lower:
         left, right = self.expr(a), self.expr(b)
         if isinstance(left, Pointer) or isinstance(right, Pointer):
             if isinstance(left, Pointer) and isinstance(right, Pointer):
+                if left.position != "None" and right.position != "None":
+                    self.constrain_origin(a, left, right)
+                    self.constrain_origin(b, right, left)
+                if (
+                    op in ("==", "!=")
+                    and left.base != right.base
+                    and left.base in self.params
+                    and right.base in self.params
+                    and left.item.plain() == right.item.plain()
+                    and left.item.numeric
+                    and not left.scalar
+                    and not right.scalar
+                ):
+                    self.warn(
+                        "Equality across separate slices requires non-null cursors to point to live elements."
+                    )
+                    negate = "!" if op == "!=" else ""
+                    return (
+                        f"({negate}(match ({left.option}, {right.option}) {{ "
+                        f"(Some(c_a), Some(c_b)) => std::ptr::eq(&{left.base}[c_a], &{right.base}[c_b]), "
+                        "(None, None) => true, _ => false, }) as i32)"
+                    )
                 self.same_base(left, right)
                 if (left.node or right.node) and op not in ("==", "!="):
                     fail(n, "node identifiers cannot be ordered or subtracted")
                 if op == "-":
                     return f"(({left.index} as i64) - ({right.index} as i64))"
                 if op in ("==", "!="):
-                    if not left.base or not right.base:
-                        # A comma expression can have an effect before returning
-                        # a null pointer. Evaluate both position expressions.
-                        return (
-                            f"((({left.option}).is_some() {op} ({right.option}).is_some()) as i32)"
-                        )
                     return f"(({left.option} {op} {right.option}) as i32)"
                 if op in ("<", "<=", ">", ">="):
                     return f"(({left.index} {op} {right.index}) as i32)"
@@ -495,9 +595,10 @@ class Lower:
         postfix = n.get("isPostfix")
         if t.tag == "ptr":
             key = ref(lhs).get("id")
-            if key not in self.pointers:
+            slot = self.cursor_slot(lhs)
+            if key not in self.pointers and not slot:
                 fail(n, "assignment requires a local pointer")
-            old = self.pointers[key]
+            old = slot or self.pointers[key]
             if op:
                 if op not in ("+", "-"):
                     fail(n, "unsupported pointer update")
@@ -518,7 +619,8 @@ class Lower:
             pos = old.position
             if not pos:
                 fail(n, "pointer is not an assignable cursor")
-            self.pointers[key] = replace(origin, position=pos)
+            if not slot:
+                self.pointers[key] = replace(origin, position=pos)
             if discard:
                 return f"{pos} = {value.option}"
             code = (
@@ -552,6 +654,12 @@ class Lower:
             f"*c_place = {new}; " + ("c_old" if postfix else "*c_place") + " }"
         )
 
+    def cursor_slot(self, node):
+        lhs = strip(node)
+        if lhs.get("kind") == "UnaryOperator" and lhs.get("opcode") == "*":
+            return self.indirect.get(ref(children(lhs)[0]).get("id"))
+        return None
+
     def call(self, n, discard=False, transfer=False):
         callee, *args = children(n)
         obj = ref(callee)
@@ -566,6 +674,7 @@ class Lower:
         values = []
         pointers = {}
         bases = {}
+        indirect = set()
         # Evaluate value arguments before taking any mutable borrows. C allows
         # this order; Clang diagnostics reject unsequenced modifications.
         setup = []
@@ -576,13 +685,54 @@ class Lower:
             if self.types.is_node(t):
                 values.append(nodes.value(self.ptr(arg), t.item))
                 continue
+            if sig.consumes == i:
+                p = self.ptr(arg)
+                if not p.base and is_null(arg):
+                    values.append(f"{{ let _ = {p.option}; None }}")
+                    continue
+                if ref(arg).get("id") not in self.pointers or p.base not in self.owned_buffers:
+                    fail(arg, f"{key} requires a named owned allocation")
+                values.append(
+                    f"match {p.option} {{ Some(0) => Some({p.base}), None => None, "
+                    'Some(_) => panic!("transfer of interior pointer") }'
+                )
+                continue
             if t.tag == "ptr":
                 # A borrow may add const for this call. A returned offset
                 # retains the original buffer's permissions at the caller.
                 actual_arg = arg
                 if arg.get("castKind") == "NoOp" and t.item.const:
                     actual_arg = arg["inner"][0]
-                p = self.ptr(actual_arg)
+                if (
+                    sig.borrow_type(i).item.const
+                    and strip(actual_arg).get("kind") == "ArraySubscriptExpr"
+                ):
+                    place = storage.row_place(self, actual_arg, readonly=True)
+                    if place:
+                        if sig.origin == i:
+                            fail(arg, "bind the row locally before returning an offset into it")
+                        row = f"({place}).as_deref()"
+                        values.append(
+                            row if i in sig.nullable else row + '.expect("missing C row")'
+                        )
+                        continue
+                value = strip(actual_arg, ("ImplicitCastExpr", "ParenExpr", "CStyleCastExpr"))
+                if t.item.tag == "ptr" and value.get("opcode") == "&":
+                    cursor = children(value)[0]
+                    p = self.pointers.get(ref(cursor).get("id"))
+                    if (
+                        not p
+                        or not p.base
+                        or not p.position
+                        or p.node
+                        or p.row
+                        or self.types.of(cursor) != t.item
+                        or p.item.plain() != t.item.item.plain()
+                    ):
+                        fail(arg, "expected a named cursor with a known storage origin")
+                    indirect.add(i)
+                else:
+                    p = self.ptr(actual_arg)
                 pointers[i] = p
                 if p.base:
                     bases.setdefault(p.base, []).append(i)
@@ -603,22 +753,22 @@ class Lower:
         for ids in bases.values():
             aliases = len(ids) > 1 and any(not sig.borrow_type(i).item.const for i in ids)
             if aliases or any(pointers[i].position for i in ids):
-                groups.append(tuple(ids))
+                groups.append(CursorGroup(tuple(ids), frozenset(indirect.intersection(ids))))
                 if aliases:
                     self.program.warn(
                         f"{key}: passed one backing slice with separate cursors for aliased arguments"
                     )
         for group in groups:
-            root = pointers[group[0]]
+            root = pointers[group.slots[0]]
             if any(
                 pointers[i].scalar != root.scalar or pointers[i].item.plain() != root.item.plain()
-                for i in group
+                for i in group.slots
             ):
                 fail(n, "ambiguous element type in overlapping call")
-            mutable = any(not sig.borrow_type(i).item.const for i in group)
-            index = next((i for i in group if not sig.borrow_type(i).item.const), group[0])
-            for i in group:
-                values[i] = pointers[i].option
+            index = group.backing(sig)
+            mutable = not group.parameter(sig, index).item.const
+            for i in group.slots:
+                values[i] = ("&mut " if i in group.indirect else "") + pointers[i].option
             values.append(replace(pointers[index], position="").borrow(mutable))
         for i, p in pointers.items():
             if not values[i]:
@@ -631,6 +781,10 @@ class Lower:
             code = "{ " + " ".join(setup) + " " + code + " }"
         if sig.storage == "node":
             return nodes.pointer(sig.result.item, code)
+        if sig.storage == "mixed":
+            if discard:
+                return code
+            fail(n, "choose between the borrowed and owned buffer result at the call site")
         if sig.storage in ("owned", "literal"):
             if transfer or discard:
                 return code
@@ -686,6 +840,37 @@ class Lower:
             'assert!(c_count > 0, "zero C array bound"); c_count }'
         )
 
+    def array_bound(self, n, text):
+        # Clang's JSON carries the declaration bound only in its type spelling.
+        # Lower a small grammar of side-effect-free terms, never raw source.
+        def term(token):
+            if token.isdigit() and int(token) <= 2147483647:
+                return token + "i32", INT
+            name = token.removeprefix("*")
+            if name not in self.locals:
+                fail(n, "variable-length array needs a known local bound")
+            value, t, key = self.locals[name]
+            if token.startswith("*"):
+                if t.tag != "ptr" or key not in self.pointers:
+                    fail(n, "array bound requires a known pointer")
+                value, t = self.pointers[key].element(), t.item
+            if not t.numeric or t.floating or t.tag == "bool":
+                fail(n, "variable-length array bound must be an integer")
+            return value, t.plain()
+
+        atom = r"(?:\*?[a-zA-Z_]\w*|0|[1-9]\d*)"
+        match = re.fullmatch(rf"({atom})(?: ([-+*]) ({atom}))?", text, re.ASCII)
+        if not match:
+            fail(n, "unsupported variable-length array expression")
+        value, left = term(match[1])
+        if match[2]:
+            other, right = term(match[3])
+            result = Type(common(left.tag, right.tag))
+            value = arithmetic(
+                match[2], cast(value, left, result), cast(other, right, result), result
+            )
+        return self.vla_count(value)
+
     def declaration(self, n):
         if n["kind"] in ("StaticAssertDecl", "EmptyDecl"):
             return ""
@@ -704,18 +889,21 @@ class Lower:
             fail(n, "local attributes require review")
         t = self.types.of(n)
         var = self.binding(n)
-        self.locals[n["name"]] = (var, t)
         if t.tag == "vla":
-            if t.length not in self.locals or n.get("init"):
-                fail(n, "variable-length array needs a known local bound")
-            bound, kind = self.locals[t.length]
-            if not kind.numeric or kind.floating or kind.tag == "bool":
-                fail(n, "variable-length array bound must be an integer")
-            count = self.vla_count(bound)
+            if n.get("init") or t.item.tag == "vla" and t.item.item.tag == "vla":
+                fail(n, "expected an uninitialized one- or two-dimensional variable-length array")
+            count = self.array_bound(n, t.length)
+            if t.item.tag == "vla":
+                cols = self.array_bound(n, t.item.length)
+                initial = f"vec![{self.types.zero(t.item.item)}; {cols}]"
+            else:
+                initial = self.types.zero(t.item)
+            self.locals[n["name"]] = (var, t, n["id"])
             self.warn(
                 f"moved variable-length array {n['name']} to a zero-initialized vector", repair=True
             )
-            return f"let mut {var}: {t.rust} = vec![{self.types.zero(t.item)}; {count}];"
+            return f"let mut {var}: {t.rust} = vec![{initial}; {count}];"
+        self.locals[n["name"]] = (var, t, n["id"])
         if t.tag == "ptr":
             init = children(n)[0] if n.get("init") else None
             if self.types.is_node(t):
@@ -730,16 +918,40 @@ class Lower:
             if n["id"] in self.owners:
                 store = self.owners[n["id"]]
                 self.owned_buffers.add(store)
-                if self.types.is_node(t.item):
-                    element = "CNodeId"
-                else:
-                    element = (
-                        f"Option<Vec<{t.item.item.rust}>>" if t.item.tag == "ptr" else t.item.rust
-                    )
+                element = storage.owned_element(self.types, t.item)
                 prefix = f"let mut {store}: Vec<{element}> = Vec::new();\n"
             original = strip(init) if init else {}
-            if info:
+            row_place = (
+                storage.row_place(self, original)
+                if original.get("kind") == "ArraySubscriptExpr"
+                else None
+            )
+            if n["id"] in self.reservations:
+                length, capacity = self.reservations[n["id"]]
+                self.warn(f"Initialized {n['name']} with ordered writes into a reserved vector.")
+                prefix += f"let {capacity} = ({self.val(length)}) as usize; "
+                p = Pointer(
+                    store, t.item, f"{store}.try_reserve_exact({capacity}).ok().map(|_| 0usize)"
+                )
+            elif info:
                 p = storage.allocate(self, n, info)
+            elif row_place:
+                captured = storage.captured_row(self, original, var, t.item)
+                if captured:
+                    self.pointers[n["id"]], initialization = captured
+                    return prefix + initialization
+                # Borrow the selected allocation once. Keeping an expression
+                # like table[i] as a cursor base would reevaluate i on each
+                # dereference and could silently follow a replaced row.
+                row = self.fresh("row")
+                method = "as_ref" if t.item.const else "as_mut"
+                borrow = "&" if t.item.const else "&mut "
+                self.pointers[n["id"]] = Pointer(row, t.item, var)
+                return (
+                    prefix + f"let ({row}, mut {var}) = match ({row_place}).{method}() {{ "
+                    f"Some(c_data) => ({borrow}c_data[..], Some(0usize)), "
+                    f"None => ({borrow}[][..], None) }};"
+                )
             elif (
                 original.get("kind") == "CompoundLiteralExpr"
                 and self.types.of(original).tag == "array"
@@ -768,7 +980,11 @@ class Lower:
             self.pointers[n["id"]] = replace(p, position=var)
             return prefix + f"let mut {var}: Option<usize> = {p.option};"
         if not n.get("init") and not t.numeric:
-            self.warn(f"zero-initialized local storage {n['name']} before use", repair=True)
+            if n["id"] in self.initializers:
+                _, name = self.initializers[n["id"]]
+                self.warn(f"Folded {name} into the complete zero initializer for {n['name']}.")
+            else:
+                self.warn(f"zero-initialized local storage {n['name']} before use", repair=True)
         value = self.initializer(n, t)
         return f"let mut {var}: {t.rust} = {value};"
 
@@ -806,7 +1022,29 @@ class Lower:
                 del self.labels[key]
                 rest = self.sequence(children(n) + items[i + 1 :])
                 return f"{before}\n'{label}: {{ {middle} }}\n{rest}"
-        return "\n".join(self.statement(n) for n in items)
+        lines = []
+        previous = None
+        folded = set()
+        for i, n in enumerate(items):
+            if n.get("id") in folded:
+                previous = None
+                continue
+            if n.get("kind") == "DeclStmt" and self.types.records and len(children(n)) == 1:
+                var = children(n)[0]
+                init = initialization.record_initializer(self, var, items[i + 1 :])
+                if init:
+                    self.initializers[var["id"]] = init
+                    folded.add(init[0])
+            if n.get("kind") == "DeclStmt" and self.owners:
+                fill = initialization.sequential_fill(self, n, items[i + 1 :])
+                if fill:
+                    owner, store, length = fill
+                    capacity = self.fresh("capacity")
+                    self.reservations[owner] = length, capacity
+                    self.pushes[store] = owner, capacity
+            lines.append(storage.move_after_free(self, previous, n) or self.statement(n))
+            previous = n
+        return "\n".join(lines)
 
     def statement(self, n):
         if not n:
@@ -840,16 +1078,21 @@ class Lower:
                 self.warn("returned a checked offset instead of casting away const")
             v = self.expr(expr)
             if isinstance(v, Pointer):
+                if not v.base and v.carried:
+                    fail(n, "return of a loop-carried cursor needs a known allocation")
                 origin = self.signature.origin
                 storage_name = self.signature.storage
-                if storage_name == "owned":
+                if storage_name in ("owned", "mixed"):
                     if not v.base:
                         return f"return {{ let _ = {v.option}; None }};"
+                    if storage_name == "mixed" and v.base == self.params[origin]:
+                        return f"return {v.option}.map(CBufferResult::Borrowed);"
                     if v.base not in self.owned_buffers:
                         fail(n, "returned storage has no unique owner")
+                    value = v.base if storage_name == "owned" else f"CBufferResult::Owned({v.base})"
                     return (
                         f"return {v.option}.map(|c_pos| {{ "
-                        f'assert!(c_pos == 0, "return of interior allocation"); {v.base} }});'
+                        f'assert!(c_pos == 0, "return of interior allocation"); {value} }});'
                     )
                 if v.base and v.base != (storage_name or self.params[origin]):
                     fail(n, "cannot return pointer to unrelated or local storage")
@@ -881,7 +1124,7 @@ class Lower:
         if k == "BinaryOperator" and n.get("opcode") == "=" and self.types.of(args[0]).tag == "ptr":
             if self.types.is_node(self.types.of(args[0])):
                 return nodes.assign(self, *args).option + ";"
-            row = storage.set_row(self, *args)
+            row = None if self.cursor_slot(args[0]) else storage.set_row(self, *args)
             if row:
                 return row
             key = ref(args[0]).get("id")
@@ -911,6 +1154,14 @@ class Lower:
         elif k == "BinaryOperator" and n["opcode"] == ",":
             return self.statement(args[0]) + "\n" + self.statement(args[1])
         elif k == "BinaryOperator" and n["opcode"] == "=" and self.types.of(args[0]).tag != "ptr":
+            if n["id"] in self.pushes:
+                owner, capacity = self.pushes[n["id"]]
+                p = self.pointers[owner]
+                return (
+                    f"{{ let c_element = {self.val(args[1])}; "
+                    f"assert!({p.option} == Some(0) && {p.base}.len() < {capacity}, "
+                    f'"invalid C allocation"); {p.base}.push(c_element); }}'
+                )
             lhs, rhs = self.val(args[0]), self.val(args[1])
             if "[" in lhs and ("[" in rhs or "(" in rhs):
                 return f"{{ let c_value = {rhs}; {lhs} = c_value; }}"
@@ -922,6 +1173,7 @@ class Lower:
         return code + ";"
 
     def loop(self, k, args):
+        storage.seed_loop_cursors(self, args)
         head = tail = ""
         cond = "true"
         if k == "ForStmt":

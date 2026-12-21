@@ -1,0 +1,31 @@
+fn main() {
+    use std::io::Read;
+    let mut input = Vec::new();
+    std::io::stdin().read_to_end(&mut input).unwrap();
+    cJSON_Minify(None);
+    for raw in input.chunks_exact(64) {
+        let mut data = [0i8; 65];
+        for i in 0..64 {
+            data[i] = raw[i] as i8;
+        }
+        let value = parse_hex4(raw);
+        let x = raw[0] as f64;
+        let close = compare_double(x, x + raw[1] as f64 * 2.220446049250313e-16);
+        let mut bytes = [0u8; 65];
+        bytes[..64].copy_from_slice(raw);
+        let other = bytes.map(|b| b.to_ascii_uppercase());
+        let folded = case_insensitive_strcmp(Some(&bytes), Some(&other));
+        let offset = case_insensitive_strcmp(Some(&bytes), Some(&bytes[1..]));
+        let same = case_insensitive_strcmp(Some(&bytes), Some(&bytes));
+        let missing = case_insensitive_strcmp(None, Some(&bytes));
+        cJSON_Minify(Some(&mut data));
+        print!(
+            "{} {} {} {} {} {} ",
+            value, close, folded, offset, same, missing
+        );
+        for &b in &data {
+            print!("{:02x}", b as u8);
+        }
+        println!();
+    }
+}

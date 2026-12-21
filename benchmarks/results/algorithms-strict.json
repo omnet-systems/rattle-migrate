@@ -1,0 +1,79 @@
+{
+  "version": "0.2.0",
+  "corpus": "TheAlgorithms/C@e5dad3fa8def3726ec850ca66a7f51521f8ad393",
+  "suite": "algorithms",
+  "manifest_sha256": "219cbcb34039723ed504080194468ab1a7a0e0ed9162dcfefbe8c5c355cdefaa",
+  "preinclude": null,
+  "preinclude_sha256": null,
+  "frontend": "auto",
+  "mode": "error",
+  "units": 71,
+  "translated": 31,
+  "translated_with_repairs": 0,
+  "translated_with_warnings": 23,
+  "by_directory": {
+    "conversions": {
+      "translated": 11,
+      "declarations": 0,
+      "review": 10
+    },
+    "dynamic_programming": {
+      "translated": 0,
+      "declarations": 0,
+      "review": 2
+    },
+    "searching": {
+      "translated": 11,
+      "declarations": 0,
+      "review": 3
+    },
+    "sorting": {
+      "translated": 9,
+      "declarations": 0,
+      "review": 25
+    }
+  },
+  "repairs": {},
+  "review": {
+    "conversions/decimal_to_any_base.c": "conversions/decimal_to_any_base.c:111:27: warning: integer literal is too large to be represented in a signed integer type, interpreting as unsigned [-Wimplicitly-unsigned-literal]",
+    "conversions/decimal_to_binary.c": "conversions/decimal_to_binary.c: main: conversions/decimal_to_binary.c: zero-initialized local storage bits before use",
+    "conversions/decimal_to_hexa.c": "conversions/decimal_to_hexa.c: decimal2Hexadecimal: conversions/decimal_to_hexa.c: zero-initialized local storage hexadecimalnum before use",
+    "conversions/decimal_to_octal.c": "conversions/decimal_to_octal.c: decimal2Octal: conversions/decimal_to_octal.c: zero-initialized local storage octalNumber before use",
+    "conversions/hexadecimal_to_octal.c": "conversions/hexadecimal_to_octal.c: main: conversions/hexadecimal_to_octal.c: zero-initialized local storage hex before use",
+    "conversions/hexadecimal_to_octal2.c": "conversions/hexadecimal_to_octal2.c: main: conversions/hexadecimal_to_octal2.c: zero-initialized local storage hex before use",
+    "conversions/infix_to_postfix.c": "conversions/infix_to_postfix.c: main: conversions/infix_to_postfix.c: zero-initialized local storage infix before use",
+    "conversions/infix_to_postfix2.c": "conversions/infix_to_postfix2.c: main: conversions/infix_to_postfix2.c: zero-initialized local storage inf before use",
+    "conversions/octal_to_hexadecimal.c": "conversions/octal_to_hexadecimal.c: octalToHexadecimal: conversions/octal_to_hexadecimal.c: zero-initialized malloc storage for hexadecimalValue",
+    "conversions/to_decimal.c": "conversions/to_decimal.c: main: conversions/to_decimal.c: zero-initialized local storage number before use",
+    "dynamic_programming/lcs.c": "dynamic_programming/lcs.c: lcsbuild: dynamic_programming/lcs.c: replaced perror on a null allocation with a fixed allocation diagnostic, independent of errno",
+    "dynamic_programming/matrix_chain_order.c": "dynamic_programming/matrix_chain_order.c: matrixChainOrder: dynamic_programming/matrix_chain_order.c: zero-initialized malloc storage for mat",
+    "searching/linear_search.c": "searching/linear_search.c: main: searching/linear_search.c: zero-initialized malloc storage for a",
+    "searching/modified_binary_search.c": "Clang: searching/modified_binary_search.c:115:26: error: passing 'int **' to parameter of type 'const int **' discards qualifiers in nested pointer types [-Werror,-Wincompatible-pointer-types-discards-qualifiers]",
+    "searching/pattern_search/boyer_moore_search.c": "searching/pattern_search/boyer_moore_search.c:32:47: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+    "sorting/bead_sort.c": "sorting/bead_sort.c: main: sorting/bead_sort.c: zero-initialized malloc storage for arr",
+    "sorting/binary_insertion_sort.c": "sorting/binary_insertion_sort.c: main: sorting/binary_insertion_sort.c: zero-initialized malloc storage for arr",
+    "sorting/bogo_sort.c": "sorting/bogo_sort.c: main: sorting/bogo_sort.c: zero-initialized local storage numbers before use",
+    "sorting/bucket_sort.c": "sorting/bucket_sort.c: BucketSort: sorting/bucket_sort.c: zero-initialized malloc storage for buckets",
+    "sorting/cocktail_sort.c": "sorting/cocktail_sort.c: main: sorting/cocktail_sort.c: zero-initialized malloc storage for arr",
+    "sorting/comb_sort.c": "sorting/comb_sort.c: main: sorting/comb_sort.c: zero-initialized malloc storage for numbers",
+    "sorting/counting_sort.c": "sorting/counting_sort.c: main: sorting/counting_sort.c: zero-initialized malloc storage for a",
+    "sorting/cycle_sort.c": "sorting/cycle_sort.c: main: sorting/cycle_sort.c: zero-initialized malloc storage for arr",
+    "sorting/gnome_sort.c": "sorting/gnome_sort.c: main: sorting/gnome_sort.c: zero-initialized malloc storage for numbers",
+    "sorting/heap_sort.c": "sorting/heap_sort.c: main: sorting/heap_sort.c: zero-initialized local storage a before use",
+    "sorting/merge_sort.c": "sorting/merge_sort.c: merge: sorting/merge_sort.c: zero-initialized malloc storage for b",
+    "sorting/merge_sort_nr.c": "sorting/merge_sort_nr.c: mergesort: sorting/merge_sort_nr.c: zero-initialized local storage temp before use",
+    "sorting/multikey_quick_sort.c": "line 109: pointer return must borrow from one identifiable parameter",
+    "sorting/pancake_sort.c": "sorting/pancake_sort.c: main: sorting/pancake_sort.c: zero-initialized local storage arr before use",
+    "sorting/partition_sort.c": "sorting/partition_sort.c: main: sorting/partition_sort.c: zero-initialized local storage arr before use",
+    "sorting/patience_sort.c": "sorting/patience_sort.c: patienceSort: sorting/patience_sort.c: zero-initialized malloc storage for piles",
+    "sorting/pigeonhole_sort.c": "sorting/pigeonhole_sort.c: main: sorting/pigeonhole_sort.c: zero-initialized malloc storage for arr",
+    "sorting/quick_sort.c": "sorting/quick_sort.c: main: sorting/quick_sort.c: zero-initialized malloc storage for arr",
+    "sorting/radix_sort.c": "sorting/radix_sort.c: RadixSort: sorting/radix_sort.c: zero-initialized local storage bucket before use",
+    "sorting/radix_sort_2.c": "sorting/radix_sort_2.c: countSort: sorting/radix_sort_2.c: zero-initialized malloc storage for output",
+    "sorting/random_quick_sort.c": "sorting/random_quick_sort.c: main: sorting/random_quick_sort.c: zero-initialized malloc storage for arr",
+    "sorting/shaker_sort.c": "sorting/shaker_sort.c: main: sorting/shaker_sort.c: zero-initialized malloc storage for arr",
+    "sorting/shell_sort.c": "sorting/shell_sort.c: main: sorting/shell_sort.c: zero-initialized local storage array before use",
+    "sorting/shell_sort2.c": "Clang: sorting/shell_sort2.c:92:44: error: format specifies type 'double' but the argument has type '__clock_t' (aka 'long') [-Werror,-Wformat]",
+    "sorting/stooge_sort.c": "sorting/stooge_sort.c: main: sorting/stooge_sort.c: zero-initialized local storage arr before use"
+  }
+}

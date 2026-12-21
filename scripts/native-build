@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +29,13 @@ def verified(root, src, out, optimize):
     status = bazel.build(workspace, [unit["bazel_target"]])
     if status:
         raise SystemExit(status)
-    shutil.copy2(workspace / "bazel-bin" / package / "port", out)
+    # Bazel publishes read-only executables. A second build into the same
+    # destination must replace the old file, without modifying its contents
+    # in place or leaving a partial executable if copying fails.
+    with tempfile.TemporaryDirectory(dir=out.parent) as directory:
+        pending = Path(directory) / "port"
+        shutil.copy2(workspace / "bazel-bin" / package / "port", pending)
+        pending.replace(out)
 
 
 def unproved(root, src, out, optimize):

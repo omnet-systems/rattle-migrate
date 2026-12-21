@@ -2,6 +2,7 @@
 """Measure runtime or end-to-end C migration for the four examples."""
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -15,6 +16,26 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 DRIVERS = ROOT / "benchmarks" / "drivers"
 SIZES = {"utf8": 30000000, "sensors": 20000000, "jsmn": 1500000, "inih": 500000}
+CC_FLAGS = ["-O3", "-std=c11"]
+RUST_FLAGS = [
+    "--edition",
+    "2021",
+    "-Copt-level=3",
+    "-Coverflow-checks=yes",
+    "-Funsafe_code",
+    "-Awarnings",
+]
+
+
+def compiler_flags(native):
+    # Match the standard Rattle processor assumption for the three-way run.
+    if native:
+        return CC_FLAGS + ["-march=x86-64-v3"], RUST_FLAGS + ["-Ctarget-cpu=x86-64-v3"]
+    return CC_FLAGS, RUST_FLAGS
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 def output(cmd, **kwargs):
@@ -43,6 +64,7 @@ def command(name, out):
 
 def migrate(name, tmp, repeat):
     timings = []
+    expected = None
     for trial in range(repeat + 1):
         dest = tmp / str(trial)
         cmd = command(name, dest)
@@ -52,12 +74,18 @@ def migrate(name, tmp, repeat):
         record = json.loads(result)["files"][0]
         if record["status"] != "translated":
             raise SystemExit(f"{name}: no translated source")
+        generated = (dest / record["output"]).read_bytes()
+        current = digest(generated)
+        if expected is not None and expected != current:
+            raise SystemExit(f"{name}: generated source changed between trials")
+        expected = current
         if trial:
             timings.append(round(elapsed / 1e6, 3))
     return {
         "arguments": cmd[6:],
         "frontend": record["frontend"],
-        "generated_lines": len((dest / record["output"]).read_bytes().splitlines()),
+        "generated_lines": len(generated.splitlines()),
+        "generated_sha256": expected,
         "milliseconds": timings,
         "median_ms": statistics.median(timings),
     }
@@ -66,30 +94,19 @@ def migrate(name, tmp, repeat):
 def build(name, tmp, native):
     out = tmp / "out"
     result = json.loads(output(command(name, out)))
-    code = (
-        (out / result["files"][0]["output"]).read_text()
-        + "\n"
-        + (DRIVERS / f"{name}.rt").read_text()
-    )
+    generated = (out / result["files"][0]["output"]).read_bytes()
+    driver = DRIVERS / f"{name}.c"
+    rt_driver = (DRIVERS / f"{name}.rt").read_bytes()
+    code = generated.decode() + "\n" + rt_driver.decode()
+    cc_flags, rust_flags = compiler_flags(native)
     c = tmp / "original"
     rust = tmp / "compatibility"
     subprocess.run(
-        ["cc", "-O3", "-std=c11", "-I", ROOT / "examples", DRIVERS / f"{name}.c", "-o", c],
+        ["cc", *cc_flags, "-I", ROOT / "examples", driver, "-o", c],
         check=True,
     )
     subprocess.run(
-        [
-            "rustc",
-            "--edition",
-            "2021",
-            "-Copt-level=3",
-            "-Coverflow-checks=yes",
-            "-Funsafe_code",
-            "-Awarnings",
-            "-",
-            "-o",
-            rust,
-        ],
+        ["rustc", *rust_flags, "-", "-o", rust],
         input=code.split("\n", 1)[1],
         text=True,
         check=True,
@@ -104,7 +121,11 @@ def build(name, tmp, native):
             check=True,
             stdout=sys.stderr,
         )
-    return binaries
+    return binaries, {
+        "generated_sha256": digest(generated),
+        "c_driver_sha256": digest(driver.read_bytes()),
+        "rattle_driver_sha256": digest(rt_driver),
+    }
 
 
 def bench(name, binaries, repeat):
@@ -129,6 +150,7 @@ def bench(name, binaries, repeat):
         "checksum": expected,
         "milliseconds": timings,
         "median_ms": medians,
+        "range_ms": {k: [min(v), max(v)] for k, v in timings.items()},
         "time_relative_to_c": {k: round(v / medians["c"], 3) for k, v in medians.items()},
     }
 
@@ -181,20 +203,28 @@ def main():
     if args.native:
         result["rattle_build"] = "Bazel rattle_binary, proved, whole_program, o3, fallback disabled"
         result["rattle"] = output(["git", "-C", os.environ["RATTLE_ROOT"], "rev-parse", "HEAD"])
+    if not args.migration:
+        result["cc_flags"], result["rustc_flags"] = compiler_flags(args.native)
+    if args.cpu is not None:
+        frequency = Path(f"/sys/devices/system/cpu/cpu{args.cpu}/cpufreq")
+        governor = frequency / "scaling_governor"
+        if governor.is_file():
+            result["cpu_governor"] = governor.read_text().strip()
     with TemporaryDirectory(prefix="rattle-bench-") as d:
-        binaries = {}
+        prepared = {}
         for name in SIZES:
             tmp = Path(d) / name
             tmp.mkdir()
             if not args.migration:
-                binaries[name] = build(name, tmp, args.native)
+                prepared[name] = build(name, tmp, args.native)
         if args.cpu is not None:
             os.sched_setaffinity(0, {args.cpu})
         for name in SIZES:
             if args.migration:
                 result[name] = migrate(name, Path(d) / name, args.repeat)
             else:
-                result[name] = bench(name, binaries[name], args.repeat)
+                binaries, sources = prepared[name]
+                result[name] = {**sources, **bench(name, binaries, args.repeat)}
             print(name, result[name]["median_ms"], file=sys.stderr)
     print(json.dumps(result, indent=2))
 

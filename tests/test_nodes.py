@@ -98,3 +98,37 @@ int main(void){
         ]:
             with self.subTest(body=body):
                 self.translate(PRELUDE + body, status=1)
+
+    def test_record_holds_links_to_a_separate_pool(self):
+        self.compare(
+            PRELUDE
+            + r"""
+struct List {Node *head,*tail;};
+struct Path {struct Path *next; Node *node;};
+int value(struct List *q){return q->head->value + q->tail->value;}
+int main(void) {
+    struct List q;
+    q.head=push(NULL,5);
+    q.tail=push(q.head,12);
+    struct Path *p=calloc(1,sizeof *p);
+    if(!p || !q.head || !q.tail)return 1;
+    p->node=q.tail;
+    p->node->value++;
+    printf("%d %d\n",value(&q),p->node->next==q.head);
+    free(p);
+    release(q.tail);
+    return 0;
+}
+""",
+            expected=b"18 1\n",
+        )
+
+    def test_distinct_node_pools_are_not_interchangeable(self):
+        self.translate(
+            PRELUDE
+            + r"""
+struct Path {struct Path *next; Node *node;};
+void bad(struct Path *p){p->node=(Node *)p;}
+""",
+            status=1,
+        )

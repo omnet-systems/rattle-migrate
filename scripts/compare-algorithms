@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run only the ten reviewed C files, with no build steps from the input tree.
+# Run only reviewed, pinned files, with no build steps from the input tree.
 set -euo pipefail
 checkout=$(realpath "${1:?pass a checkout of TheAlgorithms/C}")
 mode=${2:-rustc}
@@ -15,7 +15,7 @@ python3 -m rattle_migrate "$tmp/input" "$tmp/out"
 units="$tmp/out/units"
 
 compare() {
-    cc -std=c11 -I "$tmp/input" "$1" -o "$tmp/original"
+    cc -std=c11 -I "${3:-$tmp/input}" "$1" -o "$tmp/original"
     case "$mode" in
         rustc) tail -n +2 "$2" | rustc --edition 2021 -Funsafe_code -Coverflow-checks=yes -A unused -A non_snake_case - -o "$tmp/port" ;;
         native) scripts/native-build "$2" "$tmp/port" ;;
@@ -39,3 +39,15 @@ done
 compare examples/algorithms/driver.c "$tmp/main.rt"
 test "$(wc -l < "$tmp/result")" -eq 4096
 echo "All six programs and 16384 function results matched."
+
+mkdir "$tmp/buffers"
+while read -r digest path; do
+    install -Dm644 "$checkout/$path" "$tmp/buffers/$path"
+done < examples/algorithms/buffers.sha256
+(cd "$tmp/buffers" && sha256sum -c -) < examples/algorithms/buffers.sha256
+cp benchmarks/fixtures/host.inc "$tmp/buffers/"
+python3 -m rattle_migrate "$tmp/buffers" "$tmp/group" --project --include host.inc
+cat "$tmp/group/units/project/src/lib.rt" examples/algorithms/buffers.rt > "$tmp/buffers.rt"
+compare examples/algorithms/buffers.c "$tmp/buffers.rt" "$tmp/buffers"
+test "$(wc -l < "$tmp/result")" -eq 1712
+echo "All 1712 ownership, table and stack cases matched."

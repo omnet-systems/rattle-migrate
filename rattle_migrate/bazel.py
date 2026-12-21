@@ -65,10 +65,13 @@ def build(workspace, targets, *, events=None):
     """Request Rattle's default proof rules. Never run the generated programs."""
     command, root = toolchain()
     startup = []
+    cache = []
     if os.environ.get("RATTLE_BAZEL_CACHE"):
-        startup.append(
-            "--output_user_root=" + str(Path(os.environ["RATTLE_BAZEL_CACHE"]).resolve())
-        )
+        directory = Path(os.environ["RATTLE_BAZEL_CACHE"]).resolve()
+        startup.append("--output_user_root=" + str(directory))
+        # Each fresh migration has its own output base. Share successful
+        # build actions, including the standard library, across those bases.
+        cache.append("--disk_cache=" + str(directory / "actions"))
     result = subprocess.run(
         [
             command,
@@ -77,6 +80,7 @@ def build(workspace, targets, *, events=None):
             "--host_jvm_args=-Xmx2g",
             "--ignore_all_rc_files",
             "build",
+            *cache,
             "--keep_going",
             *(["--build_event_json_file=" + str(events)] if events else []),
             "--jobs=" + os.environ.get("RATTLE_JOBS", "4"),

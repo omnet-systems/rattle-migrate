@@ -23,6 +23,30 @@ class Unit:
         return (self.prefix if key in self.internal else "") + ident(key)
 
 
+def read_only_arguments(args, sig, literals):
+    """Require a shared borrow for literals and potentially identical rows.
+
+    This is a constraint on the callee, not a claim that it makes no writes.
+    A conflicting write must still fail lowering or the borrow check.
+    """
+    rows = {}
+    frozen = set()
+    for i, (arg, t) in enumerate(zip(args, sig.params)):
+        if t.tag != "ptr" or t.item.const:
+            continue
+        value = strip(arg)
+        if value.get("kind") == "StringLiteral" or ref(value).get("id") in literals:
+            frozen.add(i)
+        elif value.get("kind") == "ArraySubscriptExpr" and t.item.numeric:
+            table = ref(children(value)[0]).get("id")
+            if table:
+                rows.setdefault(table, []).append(i)
+    for slots in rows.values():
+        if len(slots) > 1:
+            frozen.update(slots)
+    return frozen
+
+
 class Program:
     def __init__(self, options):
         self.options = options
@@ -146,11 +170,22 @@ class Program:
 
     def resolve(self):
         self.signatures = {
-            k: signature(u.types, n, u.globals) for k, (u, n) in self.functions.items()
+            k: signature(u.types, n, u.globals, system_free=u.symbol("free") not in self.functions)
+            for k, (u, n) in self.functions.items()
         }
         calls = {}
+        forwarded = []
         for key, (u, fn) in self.functions.items():
             calls[key] = set()
+            args_by_id = {a["id"]: i for i, a in enumerate(children(fn, "ParmVarDecl"))}
+            literals = {
+                x["id"]
+                for x in walk(fn)
+                if x.get("kind") == "VarDecl"
+                and x.get("init")
+                and "*" in x["type"]["qualType"]
+                and strip(children(x)[0]).get("kind") == "StringLiteral"
+            }
             used = nodes.used_by(u.types, fn, self.signatures[key])
             if used:
                 self.pools.update(used)
@@ -163,20 +198,18 @@ class Program:
                         called = u.symbol(target["name"])
                         sig = self.signatures.get(called)
                         if sig:
+                            for index, arg in enumerate(args):
+                                slot = args_by_id.get(ref(arg).get("id"))
+                                if (
+                                    slot is not None
+                                    and self.signatures[key].params[slot].tag == "ptr"
+                                ):
+                                    forwarded.append((key, slot, called, index))
                             nulls = frozenset(i for i, x in enumerate(args) if is_null(x))
-                            # C lets a legacy char * parameter accept literals.
-                            # Generate a read-only interface for it, then rely
-                            # on the borrow check to reject any actual writes.
-                            frozen = frozenset(
-                                i
-                                for i, (arg, p) in enumerate(zip(args, sig.params))
-                                if p.tag == "ptr"
-                                and not p.item.const
-                                and strip(arg).get("kind") == "StringLiteral"
-                            )
+                            frozen = read_only_arguments(args, sig, literals)
                             if frozen:
                                 self.warn(
-                                    f"{called} borrows literal arguments as read-only slices."
+                                    f"{called} borrows literals or shared rows as read-only slices."
                                 )
                             self.signatures[called] = replace(
                                 sig, nullable=sig.nullable | nulls, readonly=sig.readonly | frozen
@@ -198,6 +231,21 @@ class Program:
                     if u.types.of(obj) != other.types.of(decl):
                         fail(n, f"conflicting declarations for {field}")
                     self.stateful.add(key)
+        # If a wrapper passes an argument straight through to a nullable
+        # parameter, its exported interface must also accept None. Iterate
+        # through chains of wrappers, including mutually recursive ones.
+        changed = True
+        while changed:
+            changed = False
+            for caller, slot, callee, index in forwarded:
+                sig = self.signatures[caller]
+                if index in self.signatures[callee].nullable and slot not in sig.nullable:
+                    self.signatures[caller] = replace(sig, nullable=sig.nullable | {slot})
+                    changed = True
+                dest = self.signatures[callee]
+                if slot in sig.readonly and index not in dest.readonly:
+                    self.signatures[callee] = replace(dest, readonly=dest.readonly | {index})
+                    changed = True
         while True:
             more = {k for k, v in calls.items() if v & self.stateful} - self.stateful
             if not more:

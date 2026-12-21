@@ -1,0 +1,99 @@
+{
+  "measurement": "migration",
+  "version": "0.2.0",
+  "clang": "clang version 20.1.2 (https://github.com/ziglang/zig-bootstrap 7ef74e656cf8ddbd6bf891a8475892aa1afa6891)",
+  "rustfmt": "rustfmt 1.9.0-stable (ac68faa20c 2026-05-25)",
+  "logical_cpu": 2,
+  "system": "Linux x86_64",
+  "cpu": "Intel(R) Core(TM) 7 150U",
+  "cc": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+  "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "python": "3.13.11",
+  "warmups": 1,
+  "repetitions": 9,
+  "cpu_governor": "powersave",
+  "utf8": {
+    "arguments": [],
+    "frontend": "portable",
+    "generated_lines": 26,
+    "generated_sha256": "349eaed3a362ee4d6fd9c03fc374ac48811a028a9cb856389d2a8b7fdd0d4915",
+    "milliseconds": [
+      91.403,
+      92.312,
+      94.025,
+      90.562,
+      92.047,
+      91.034,
+      93.158,
+      91.407,
+      92.321
+    ],
+    "median_ms": 92.047
+  },
+  "sensors": {
+    "arguments": [
+      "--project",
+      "--function",
+      "sensor_init",
+      "--function",
+      "sensor_moving_avg",
+      "--function",
+      "sensor_ingest_one"
+    ],
+    "frontend": "clang",
+    "generated_lines": 92,
+    "generated_sha256": "9601a98cd41cc068d73830a85a11aaa614e618f05a98dc0490902cd505af6142",
+    "milliseconds": [
+      163.157,
+      176.731,
+      159.465,
+      159.767,
+      158.476,
+      161.352,
+      159.096,
+      158.307,
+      161.321
+    ],
+    "median_ms": 159.767
+  },
+  "jsmn": {
+    "arguments": [],
+    "frontend": "clang",
+    "generated_lines": 666,
+    "generated_sha256": "f5ecfe94c49480292db4d490602f22c628323802bfc6ff73985d268773d1324f",
+    "milliseconds": [
+      176.801,
+      173.513,
+      173.25,
+      171.87,
+      174.849,
+      173.471,
+      171.858,
+      175.516,
+      173.29
+    ],
+    "median_ms": 173.471
+  },
+  "inih": {
+    "arguments": [
+      "--project",
+      "--function",
+      "ini_parse_stream"
+    ],
+    "frontend": "clang",
+    "generated_lines": 513,
+    "generated_sha256": "5d298845f5cbca5535fd71cd154620a16cff2c2d6ac53a93e1dd048230299605",
+    "milliseconds": [
+      190.058,
+      193.888,
+      192.894,
+      191.784,
+      192.561,
+      193.542,
+      193.443,
+      190.391,
+      192.067
+    ],
+    "median_ms": 192.561
+  }
+}

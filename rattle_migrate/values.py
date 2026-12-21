@@ -69,6 +69,7 @@ class Pointer:
     scalar: bool = False
     row: bool = False
     node: bool = False
+    carried: bool = False
 
     def check_capture(self):
         # A persistent cursor may name only stable storage, never a deferred
@@ -141,6 +142,8 @@ class Pointer:
         if self.node:
             raise Rejected("a node handle cannot escape as a slice")
         if not self.base:
+            if self.carried:
+                raise Rejected("loop-carried cursor has no proven storage origin")
             if optional:
                 return "None" if self.position == "None" else f"{{ let _ = {self.option}; None }}"
             raise Rejected("null passed to a non-null slice")
@@ -205,6 +208,10 @@ def cast(code, source, target):
     if isinstance(code, Pointer):
         if not code.base and target.tag == "ptr":
             return replace(code, item=target.item)
+        if code.item.tag == "()" and target.tag == "ptr" and target.item.tag == "u8":
+            # Opaque inputs already use byte slices. A typed context or a
+            # wider backing array must not acquire a byte view this way.
+            code = replace(code, item=Type("u8", const=code.item.const))
         if target.tag != "ptr" or (
             target.item.tag != "()" and target.item.plain() != code.item.plain()
         ):

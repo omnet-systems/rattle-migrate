@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .c import Rejected
-from .model import children, fail, is_null, ref
+from .model import children, fail, is_null, ref, strip
 
 
 def origin(callback):
@@ -88,7 +88,7 @@ def context_types(program):
             slots[a].add(b)
             slots[b].add(a)
 
-    from .model import strip, walk
+    from .model import walk
 
     for key, (unit, fn) in program.functions.items():
         args = {n["id"]: i for i, n in enumerate(children(fn, "ParmVarDecl"))}
@@ -153,9 +153,19 @@ def parameter(program, key, index, t):
     return concrete(-1, t)
 
 
+def comparator(unit, arg):
+    value = strip(arg)
+    if value.get("kind") == "CStyleCastExpr" and value.get("castKind") in ("BitCast", "NoOp"):
+        value = strip(children(value)[0])
+    target = ref(value)
+    if target.get("kind") != "FunctionDecl":
+        fail(arg, "qsort requires a named comparison function")
+    return unit.symbol(target["name"])
+
+
 def sort_types(program):
     """Specialize a direct qsort comparator to its one proven element type."""
-    from .model import INT, strip, walk
+    from .model import INT, walk
 
     result = {}
     for unit, fn in program.functions.values():
@@ -169,7 +179,7 @@ def sort_types(program):
                 or len(args) != 4
             ):
                 continue
-            key = unit.symbol(ref(args[3]).get("name", ""))
+            key = comparator(unit, args[3])
             sig = program.signatures.get(key)
             if (
                 not sig
@@ -177,11 +187,11 @@ def sort_types(program):
                 or sig.result != INT
                 or len(sig.params) != 2
                 or sig.nullable
-                or any(p.tag != "ptr" or p.item.tag != "()" or not p.item.const for p in sig.params)
+                or any(p.tag != "ptr" or not p.item.const for p in sig.params)
             ):
                 fail(
                     n,
-                    "qsort needs a local comparator of two const void pointers without persistent state",
+                    "qsort needs a local comparator of two const pointers without persistent state",
                 )
             source = unit.types.of(strip(args[0]))
             if (
@@ -193,12 +203,20 @@ def sort_types(program):
                 fail(n, "qsort requires a mutable array of typed values")
             if key in result and source.item != result[key]:
                 fail(n, "qsort comparator used with incompatible element types")
+            if any(p.item.tag != "()" for p in sig.params):
+                if any(p.item.plain() != source.item for p in sig.params):
+                    fail(n, "qsort comparator and array element types differ")
+                program.warn(
+                    f"qsort calls {key} directly with typed elements instead of an incompatible "
+                    "C function pointer cast",
+                    repair=True,
+                )
             result[key] = source.item
     return result
 
 
 def sort(ctx, n, args):
-    key = ctx.unit.symbol(ref(args[3]).get("name", ""))
+    key = comparator(ctx.unit, args[3])
     item = ctx.program.comparisons.get(key)
     data = ctx.ptr(args[0])
     if not item or item != data.item or data.node:

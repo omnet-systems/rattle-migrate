@@ -56,6 +56,7 @@ def ident(s):
         "CNodes",
         "CSlot",
         "CNodeId",
+        "CBufferResult",
         "bool",
         "char",
         "usize",
@@ -233,18 +234,19 @@ class Types:
                 else tuple(self.parse(part, depth + 1) for part in callback[2].split(","))
             )
             return Type("callback", result, parameters=params)
-        indirect = re.fullmatch(r"(.+)\(\*\)((?:\[\d+\])+)", s)
+        indirect = re.fullmatch(r"(.+)\(\*\)((?:\[[^\[\]]+\])+)", s)
         if indirect:
             return Type("ptr", self.parse(indirect[1] + indirect[2], depth + 1))
         if "[" in s:
             base, dims = s.split("[", 1)
-            if re.fullmatch(r"[a-zA-Z_]\w*\]", dims, re.ASCII) and "(" not in base:
-                return Type("vla", self.parse(base, depth + 1), dims[:-1])
-            if "(" in base or not re.fullmatch(r"\d+\](?:\[\d+\])*", dims):
+            if "(" in base or not re.fullmatch(r"[\w *+-]+\](?:\[[\w *+-]+\])*", dims, re.ASCII):
                 raise Rejected(f"nonconstant or indirect array {spelling}")
             t = self.parse(base, depth + 1)
-            for dim in reversed(re.findall(r"\d+", dims)):
-                t = Type("array", t, int(dim))
+            for dim in reversed(dims[:-1].split("][")):
+                if dim.isdigit() and t.tag != "vla":
+                    t = Type("array", t, int(dim))
+                else:
+                    t = Type("vla", t, dim)
             return t
         s = re.sub(r"\*const\b", "* const", s)
         const = s.endswith(" const")
@@ -289,7 +291,7 @@ class Types:
         fields = []
         for field in children(node, "FieldDecl"):
             ty = self.of(field)
-            if self.is_node(ty) and ty.item.tag == t.tag:
+            if self.is_node(ty):
                 ty = Type("CNodeId")
             fields.append((ident(field["name"]), ty))
         if any(ty.contains_pointer for _, ty in fields):
@@ -317,12 +319,30 @@ class Signature:
     origin: int | None = None
     storage: str = ""
     readonly: frozenset[int] = frozenset()
+    consumes: int | None = None
 
     def borrow_type(self, index):
         original = self.params[index]
         if index in self.readonly:
             return replace(original, item=replace(original.item, const=True))
         return original
+
+
+@dataclass(frozen=True)
+class CursorGroup:
+    """One backing slice and the positions passed by value or by reference."""
+
+    slots: tuple[int, ...]
+    indirect: frozenset[int]
+
+    def parameter(self, signature, index):
+        t = signature.borrow_type(index)
+        return t.item if index in self.indirect else t
+
+    def backing(self, signature):
+        return next(
+            (i for i in self.slots if not self.parameter(signature, i).item.const), self.slots[0]
+        )
 
 
 def ref(node):
@@ -365,8 +385,8 @@ def string_result(node):
     return value.get("kind") == "StringLiteral"
 
 
-def return_storage(node, globals_):
-    """Classify direct returns of an owned allocation or persistent array."""
+def return_storage(node, globals_, matching):
+    """Classify direct buffer returns and any single borrowed origin."""
     owners = set()
     sources = set()
     for x in walk(node):
@@ -389,13 +409,42 @@ def return_storage(node, globals_):
         ):
             owners.add(key)
     if sources and sources.issubset(owners):
-        return "owned"
+        return "owned", None
+    other = sources - owners
+    if sources & owners and len(other) == 1 and next(iter(other)) in matching:
+        return "mixed", matching[next(iter(other))]
     if len(sources) == 1 and next(iter(sources)) in globals_:
-        return "c_state." + globals_[next(iter(sources))]
-    return ""
+        return "c_state." + globals_[next(iter(sources))], None
+    return "", None
 
 
-def signature(types, node, globals_):
+def consumed_parameter(types, node, params, ids):
+    """Only a final unconditional free of an unchanged parameter transfers it."""
+    body = children(node, "CompoundStmt")[0]
+    lines = children(body)
+    if not lines or lines[-1].get("kind") != "CallExpr":
+        return None
+    call, *args = children(lines[-1])
+    if ref(call).get("name") != "free" or len(args) != 1:
+        return None
+    key = ref(args[0]).get("id")
+    if key not in ids:
+        return None
+    i = ids[key]
+    if types.is_node(params[i]) or params[i].item.tag in ("ptr", "()"):
+        return None
+    for part in walk(body):
+        if part.get("kind") in ("ReturnStmt", "GotoStmt"):
+            return None
+        if (
+            part.get("opcode") in ("=", "&", "++", "--")
+            or part.get("kind") == "CompoundAssignOperator"
+        ) and ref(children(part)[0]).get("id") == key:
+            return None
+    return i
+
+
+def signature(types, node, globals_, *, system_free=True):
     if node.get("variadic"):
         fail(node, "variadic definition")
     result = types.parse(node["type"]["qualType"].split("(", 1)[0])
@@ -409,10 +458,12 @@ def signature(types, node, globals_):
                 key = ref(part).get("id")
                 if key in ids:
                     nullable.add(ids[key])
-    origin = None
-    storage = return_storage(node, globals_) if result.tag == "ptr" else ""
+    storage, origin = "", None
+    if result.tag == "ptr":
+        matching = {k: i for k, i in ids.items() if params[i].item.plain() == result.item.plain()}
+        storage, origin = return_storage(node, globals_, matching)
     if types.is_node(result):
-        storage = "node"
+        storage, origin = "node", None
     if result.tag == "ptr" and not storage and result.item.tag == "i8":
         returns = [
             x["inner"][0] for x in walk(node) if x.get("kind") == "ReturnStmt" and children(x)
@@ -424,7 +475,7 @@ def signature(types, node, globals_):
         ):
             storage = "literal"
     if result.tag == "ptr" and not storage:
-        matches = [i for i in ids.values() if params[i].item.plain() == result.item.plain()]
+        matches = list(matching.values())
         # Some functions consume two cursors but return only one of them.
         # Infer the origin from every non-null direct return, including a
         # qualifier-only cast. The body pass checks each actual return again.
@@ -441,13 +492,18 @@ def signature(types, node, globals_):
         if len(matches) != 1:
             fail(node, "pointer return must borrow from one identifiable parameter")
         origin = matches[0]
-    return Signature(result, params, frozenset(nullable), origin, storage)
+    consumes = None
+    if system_free and ids and result.tag == "()":
+        consumes = consumed_parameter(types, node, params, ids)
+        if consumes is not None:
+            nullable.add(consumes)
+    return Signature(result, params, frozenset(nullable), origin, storage, consumes=consumes)
 
 
 def rebind_sites(body):
     """Find whole-statement assignments whose later uses have one known root.
 
-    Every use must be in one block. The local has to be declared there, or
+    All remaining uses must be in one block. The local must be declared there, or
     overwritten on every entrance before any read. A loop can then execute
     this block again without carrying an ambiguous origin over its back edge.
     """
@@ -456,6 +512,18 @@ def rebind_sites(body):
         obj = n.get("referencedDecl", {})
         if obj.get("kind") == "VarDecl":
             uses.setdefault(obj["id"], set()).add(n["id"])
+    # An outermost loop can start a new lifetime after earlier uses. Its
+    # condition and increment must not refer to the cursor and no later
+    # statement may observe it if the loop runs zero times.
+    earlier = {}
+    seen = set()
+    for statement in children(body):
+        kind = statement.get("kind")
+        if kind in ("ForStmt", "WhileStmt", "DoStmt"):
+            loop = children(statement)[0 if kind == "DoStmt" else -1]
+            if loop.get("kind") == "CompoundStmt":
+                earlier[loop["id"]] = seen.copy()
+        seen.update(n["id"] for n in walk(statement) if n.get("kind") == "DeclRefExpr")
     safe = set()
     for block in walk(body):
         if block.get("kind") != "CompoundStmt":
@@ -481,10 +549,11 @@ def rebind_sites(body):
         }
         declared = {d["id"] for s in statements if s.get("kind") == "DeclStmt" for d in children(s)}
         for key, assignments in writes.items():
-            if not uses[key].issubset(locations):
+            remaining = uses[key] - earlier.get(block["id"], set())
+            if not remaining.issubset(locations):
                 continue
             if key not in declared:
-                first = statements[min(locations[x] for x in uses[key])]
+                first = statements[min(locations[x] for x in remaining)]
                 if first is not assignments[0] or any(
                     n.get("referencedDecl", {}).get("id") == key for n in walk(first["inner"][1])
                 ):

@@ -1,0 +1,9 @@
+include DESIGN.md AGENTS.md
+include skills/rattle-port/SKILL.md
+include tests/harness.py
+include scripts/check scripts/check-package scripts/native-build scripts/scan scripts/benchmark
+include scripts/compare scripts/compare-*
+recursive-include examples *.c *.h *.rt *.sha256 README.md LICENSE.txt UNLICENSE CMakeLists.txt
+include examples/utf8/generated/report.json
+recursive-include benchmarks *.sha256 *.inc *.c *.rt README.md
+recursive-include benchmarks/results *.json

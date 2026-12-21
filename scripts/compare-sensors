@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-python3 -m rattle_migrate examples/sensors/input "$tmp/generated" --project
+python3 -m rattle_migrate examples/sensors/input "$tmp/generated" --project --mode error
 src="$tmp/generated/units/project/src/main.rt"
 cc -std=c11 -O2 -Wall -Wextra -Werror examples/sensors/input/*.c -o "$tmp/original"
 case "${1:-rustc}" in

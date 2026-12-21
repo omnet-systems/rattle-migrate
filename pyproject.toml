@@ -11,6 +11,18 @@ requires-python = ">=3.10"
 dependencies = ["pycparser>=3,<4"]
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{name = "OMNET Systems"}]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Compilers",
+]
 
 [project.scripts]
 rattle-migrate = "rattle_migrate.cli:main"
@@ -20,9 +32,12 @@ packages = ["rattle_migrate", "rattle_migrate.runtime"]
 
 [project.optional-dependencies]
 clang = ["ziglang==0.15.2"]
+dev = ["ruff>=0.11"]
 
 [project.urls]
 Repository = "https://github.com/omnet-systems/rattle-migrate"
+Documentation = "https://github.com/omnet-systems/rattle-migrate#readme"
+Issues = "https://github.com/omnet-systems/rattle-migrate/issues"
 
 [tool.setuptools.package-data]
 rattle_migrate = ["rattle-port.md"]
@@ -34,7 +49,15 @@ version = {attr = "rattle_migrate.__version__"}
 [tool.ruff]
 line-length = 100
 target-version = "py310"
-extend-include = ["scripts/benchmark", "scripts/native-build", "scripts/scan", "scripts/compare-jsmn", "scripts/compare-inih"]
+extend-include = [
+    "scripts/benchmark",
+    "scripts/check-package",
+    "scripts/native-build",
+    "scripts/scan",
+    "scripts/compare-jsmn",
+    "scripts/compare-inih",
+    "scripts/compare-upstream",
+]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]

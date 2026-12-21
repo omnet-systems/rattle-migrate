@@ -5,10 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-rustc}
 case "$mode" in
-    rustc|native) ;;
+    rustc) python3 -m rattle_migrate --doctor ;;
+    native) python3 -m rattle_migrate --doctor --verify ;;
     *) echo "usage: scripts/check [rustc|native]" >&2; exit 2 ;;
 esac
-python3 -m rattle_migrate --doctor
 python3 -m unittest discover -s tests -v
 for script in compare compare-jsmn compare-inih compare-sensors; do
     "scripts/$script" "$mode"

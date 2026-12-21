@@ -1,0 +1,5 @@
+/// A borrowed result is an element offset into the documented input.
+pub enum CBufferResult<T> {
+    Borrowed(usize),
+    Owned(Vec<T>),
+}

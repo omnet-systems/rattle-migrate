@@ -1,0 +1,56 @@
+fn offset(value: Option<usize>) -> i64 {
+    match value {
+        Some(n) => n as i64,
+        None => -1,
+    }
+}
+
+fn main() {
+    use std::io::Read;
+    let mut input = Vec::new();
+    std::io::stdin().read_to_end(&mut input).unwrap();
+    for raw in input.chunks_exact(64) {
+        let mut text = [0i8; 68];
+        for i in 0..64 {
+            text[i] = raw[i] as i8;
+        }
+        let n = (raw[63] % 65) as u64;
+        let mut cp = (raw[60] as i32 + 256 * raw[61] as i32 + 65536 * raw[62] as i32) % 0x110000;
+        if cp >= 0xd800 && cp <= 0xdfff {
+            cp = 0xfffd;
+        }
+        let mut bytes = [0i8; 5];
+        let next = utf8catcodepoint(&mut bytes, cp, (raw[59] % 5) as u64);
+        print!(
+            "{} {} {} {} ",
+            utf8len(&text),
+            utf8nlen(&text, n),
+            utf8size(&text),
+            utf8nsize_lazy(&text, n)
+        );
+        print!(
+            "{} {} {} {} ",
+            utf8cmp(&text, &text[1..]),
+            utf8ncmp(&text, &text[1..], n),
+            offset(utf8valid(&text)),
+            offset(utf8nvalid(&text, n))
+        );
+        print!(
+            "{} {} {} {} ",
+            utf8lwrcodepoint(cp),
+            utf8uprcodepoint(cp),
+            utf8islower(cp),
+            utf8isupper(cp)
+        );
+        print!(
+            "{} {} {} ",
+            utf8codepointsize(cp),
+            utf8codepointcalcsize(&text),
+            offset(next)
+        );
+        for &b in &bytes {
+            print!("{:02x}", b as u8);
+        }
+        println!();
+    }
+}

@@ -128,3 +128,37 @@ void test(int *a, size_t width){qsort(a,2,width,cmp);}
         result = subprocess.run([exe], capture_output=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"qsort element size", result.stderr)
+
+    def test_typed_sort_adapter(self):
+        # Calling a typed comparator through a cast is not portable C.
+        # Compare the repaired port with a correctly typed C adapter.
+        source = r"""
+#include <stdio.h>
+#include <stdlib.h>
+int cmp(const int *a,const int *b){return (*a>*b)-(*a<*b);}
+#ifdef ADAPTER
+int adapter(const void *a,const void *b){return cmp(a,b);}
+#define CMP adapter
+#else
+#define CMP ((int (*)(const void *, const void *))cmp)
+#endif
+int main(void){
+    int a[]={4,1,4,-5,2};
+    qsort(a,5,sizeof *a,CMP);
+    for(int i=0;i<5;i++)printf("%d ",a[i]);
+    return 0;
+}
+"""
+        item = self.compare(source, cflags=("-DADAPTER",), expected=b"-5 1 2 4 4 ")
+        self.assertIn("qsort", str(item["repairs"]))
+        self.translate(source, "--mode", "error", status=1)
+
+    def test_sort_adapter_checks_element_type(self):
+        self.translate(
+            """#include <stdlib.h>
+            int compare(const long *x,const long *y){return *x - *y;}
+            void test(int *a){
+                qsort(a,2,sizeof *a,(int (*)(const void *,const void *))compare);
+            }""",
+            status=1,
+        )

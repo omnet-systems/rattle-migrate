@@ -1,0 +1,179 @@
+{
+  "version": "0.2.0",
+  "corpus": "TheAlgorithms/C@e5dad3fa8def3726ec850ca66a7f51521f8ad393",
+  "suite": "algorithms",
+  "manifest_sha256": "219cbcb34039723ed504080194468ab1a7a0e0ed9162dcfefbe8c5c355cdefaa",
+  "preinclude": null,
+  "preinclude_sha256": null,
+  "frontend": "auto",
+  "mode": "lazy",
+  "units": 71,
+  "translated": 67,
+  "translated_with_repairs": 36,
+  "translated_with_warnings": 54,
+  "by_directory": {
+    "conversions": {
+      "translated": 21,
+      "declarations": 0,
+      "review": 0
+    },
+    "dynamic_programming": {
+      "translated": 2,
+      "declarations": 0,
+      "review": 0
+    },
+    "searching": {
+      "translated": 13,
+      "declarations": 0,
+      "review": 1
+    },
+    "sorting": {
+      "translated": 31,
+      "declarations": 0,
+      "review": 3
+    }
+  },
+  "repairs": {
+    "conversions/decimal_to_any_base.c": [
+      "conversions/decimal_to_any_base.c:111:27: warning: integer literal is too large to be represented in a signed integer type, interpreting as unsigned [-Wimplicitly-unsigned-literal]",
+      "conversions/decimal_to_any_base.c: zero-initialized malloc storage for converted"
+    ],
+    "conversions/decimal_to_binary.c": [
+      "conversions/decimal_to_binary.c: zero-initialized local storage bits before use"
+    ],
+    "conversions/decimal_to_hexa.c": [
+      "conversions/decimal_to_hexa.c: zero-initialized local storage hexadecimalnum before use"
+    ],
+    "conversions/decimal_to_octal.c": [
+      "conversions/decimal_to_octal.c: zero-initialized local storage octalNumber before use"
+    ],
+    "conversions/hexadecimal_to_octal.c": [
+      "conversions/hexadecimal_to_octal.c: zero-initialized local storage hex before use"
+    ],
+    "conversions/hexadecimal_to_octal2.c": [
+      "conversions/hexadecimal_to_octal2.c: zero-initialized local storage hex before use"
+    ],
+    "conversions/infix_to_postfix.c": [
+      "conversions/infix_to_postfix.c: zero-initialized local storage infix before use",
+      "conversions/infix_to_postfix.c: zero-initialized local storage postfix before use",
+      "conversions/infix_to_postfix.c: bounded an unqualified scanf %s by its destination",
+      "conversions/infix_to_postfix.c: zero-initialized local storage s before use"
+    ],
+    "conversions/infix_to_postfix2.c": [
+      "conversions/infix_to_postfix2.c: zero-initialized local storage inf before use",
+      "conversions/infix_to_postfix2.c: bounded an unqualified scanf %s by its destination"
+    ],
+    "conversions/octal_to_hexadecimal.c": [
+      "conversions/octal_to_hexadecimal.c: zero-initialized malloc storage for hexadecimalValue",
+      "conversions/octal_to_hexadecimal.c: bounded sprintf by its destination"
+    ],
+    "conversions/to_decimal.c": [
+      "conversions/to_decimal.c: zero-initialized local storage number before use",
+      "conversions/to_decimal.c: bounded an unqualified scanf %s by its destination"
+    ],
+    "dynamic_programming/lcs.c": [
+      "dynamic_programming/lcs.c: replaced perror on a null allocation with a fixed allocation diagnostic, independent of errno"
+    ],
+    "dynamic_programming/matrix_chain_order.c": [
+      "dynamic_programming/matrix_chain_order.c: zero-initialized malloc storage for mat",
+      "dynamic_programming/matrix_chain_order.c: zero-initialized malloc storage for array row",
+      "dynamic_programming/matrix_chain_order.c: zero-initialized malloc storage for sol"
+    ],
+    "searching/linear_search.c": [
+      "searching/linear_search.c: zero-initialized malloc storage for a"
+    ],
+    "searching/pattern_search/boyer_moore_search.c": [
+      "searching/pattern_search/boyer_moore_search.c:32:47: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "searching/pattern_search/boyer_moore_search.c:36:36: warning: array subscript is of type 'char' [-Wchar-subscripts]",
+      "searching/pattern_search/boyer_moore_search.c: zero-initialized local storage arr before use"
+    ],
+    "sorting/bead_sort.c": [
+      "sorting/bead_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/binary_insertion_sort.c": [
+      "sorting/binary_insertion_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/bogo_sort.c": [
+      "sorting/bogo_sort.c: zero-initialized local storage numbers before use"
+    ],
+    "sorting/bucket_sort.c": [
+      "sorting/bucket_sort.c: zero-initialized malloc storage for buckets",
+      "sorting/bucket_sort.c: zero-initialized allocated Node node"
+    ],
+    "sorting/cocktail_sort.c": [
+      "sorting/cocktail_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/comb_sort.c": [
+      "sorting/comb_sort.c: zero-initialized malloc storage for numbers"
+    ],
+    "sorting/counting_sort.c": [
+      "sorting/counting_sort.c: zero-initialized malloc storage for a",
+      "sorting/counting_sort.c: zero-initialized malloc storage for b"
+    ],
+    "sorting/cycle_sort.c": [
+      "sorting/cycle_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/gnome_sort.c": [
+      "sorting/gnome_sort.c: zero-initialized malloc storage for numbers"
+    ],
+    "sorting/heap_sort.c": [
+      "sorting/heap_sort.c: zero-initialized local storage a before use"
+    ],
+    "sorting/merge_sort.c": [
+      "sorting/merge_sort.c: zero-initialized malloc storage for b",
+      "sorting/merge_sort.c: zero-initialized malloc storage for a"
+    ],
+    "sorting/merge_sort_nr.c": [
+      "sorting/merge_sort_nr.c: zero-initialized local storage temp before use",
+      "sorting/merge_sort_nr.c: zero-initialized local storage x before use"
+    ],
+    "sorting/pancake_sort.c": [
+      "sorting/pancake_sort.c: zero-initialized local storage arr before use"
+    ],
+    "sorting/partition_sort.c": [
+      "sorting/partition_sort.c: zero-initialized local storage arr before use"
+    ],
+    "sorting/patience_sort.c": [
+      "sorting/patience_sort.c: zero-initialized malloc storage for piles",
+      "sorting/patience_sort.c: zero-initialized malloc storage for array row"
+    ],
+    "sorting/pigeonhole_sort.c": [
+      "sorting/pigeonhole_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/quick_sort.c": [
+      "sorting/quick_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/radix_sort.c": [
+      "sorting/radix_sort.c: zero-initialized local storage bucket before use",
+      "sorting/radix_sort.c: zero-initialized local storage bucket_count before use",
+      "sorting/radix_sort.c: zero-initialized local storage a before use"
+    ],
+    "sorting/radix_sort_2.c": [
+      "sorting/radix_sort_2.c: zero-initialized malloc storage for output",
+      "sorting/radix_sort_2.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/random_quick_sort.c": [
+      "sorting/random_quick_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/shaker_sort.c": [
+      "sorting/shaker_sort.c: zero-initialized malloc storage for arr"
+    ],
+    "sorting/stooge_sort.c": [
+      "sorting/stooge_sort.c: zero-initialized local storage arr before use"
+    ]
+  },
+  "review": {
+    "searching/modified_binary_search.c": "Clang: searching/modified_binary_search.c:115:26: error: passing 'int **' to parameter of type 'const int **' discards qualifiers in nested pointer types [-Werror,-Wincompatible-pointer-types-discards-qualifiers]",
+    "sorting/multikey_quick_sort.c": "line 109: pointer return must borrow from one identifiable parameter",
+    "sorting/shell_sort.c": "sorting/shell_sort.c: main: no safe implementation for clock; include its definition with --project or port the call",
+    "sorting/shell_sort2.c": "Clang: sorting/shell_sort2.c:92:44: error: format specifies type 'double' but the argument has type '__clock_t' (aka 'long') [-Werror,-Wformat]"
+  },
+  "native": {
+    "status": "passed",
+    "targets": 67,
+    "exit_code": 0,
+    "failed": [],
+    "unconfirmed": [],
+    "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+  }
+}

@@ -20,7 +20,9 @@ def used_by(types, function, signature):
     for t in (*signature.params, signature.result):
         consider(t)
     for x in walk(function):
-        if x.get("kind") == "VarDecl":
+        # A wrapper record can carry links to a different pool. A function
+        # reaching it through a field also needs access to that pool.
+        if x.get("kind") in ("VarDecl", "MemberExpr"):
             consider(types.of(x))
     return used
 

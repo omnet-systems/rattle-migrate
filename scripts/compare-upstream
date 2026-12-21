@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Check selected library entry points against pinned, reviewed C files, offline."""
+
+import argparse
+import hashlib
+import json
+import random
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+HERE = ROOT / "examples/upstream"
+SUITES = {
+    "csv": ("libcsv/libcsv.c", "csv_write csv_write2"),
+    "unicode": (
+        "utf8.h/utf8.h",
+        "utf8lwrcodepoint utf8uprcodepoint utf8islower utf8isupper utf8len utf8nlen "
+        "utf8cmp utf8size utf8valid utf8nvalid utf8codepointsize utf8codepointcalcsize "
+        "utf8catcodepoint utf8ncmp utf8nsize_lazy",
+    ),
+    "json": (
+        "cJSON/cJSON.c",
+        "cJSON_Minify parse_hex4 compare_double case_insensitive_strcmp",
+    ),
+}
+
+
+def inputs(suite):
+    rng = random.Random(20261221)
+    if suite == "csv":
+        for data in [b"", b",", b'"', b'""', b"a,\r\n\0b", b'"' * 60]:
+            for capacity in [0, 1, 2, 3, 8, 16, 122, 131]:
+                yield data.ljust(60, b"\0") + bytes([34, 1, capacity, len(data)])
+        for _ in range(1024):
+            yield rng.randbytes(64)
+    elif suite == "json":
+        for s in [
+            b"",
+            b"null",
+            b"/* test */ [ ]",
+            b'{"a":"http://example"}',
+            b' { "q" : "a \\" b" } ',
+            b"// line\n1",
+            b'"/* not a comment */"',
+        ]:
+            yield s.ljust(64, b"\0")
+        for i in range(1024):
+            value = json.dumps([i, rng.choice(["a b", '"', "\\", "//", "/*", "π"]), None])
+            yield (b"/* prefix */ " + value.encode() + b" // end\n").ljust(64, b"\0")
+            yield f"{rng.randrange(65536):04x}".encode().ljust(64, b"\0")
+    else:
+        patterns = [
+            b"",
+            b"abc",
+            "ÅΩЖ😺".encode(),
+            b"\xc2",
+            b"\x80",
+            b"\xed\xa0\x80",
+            b"\xf4\x90\x80\x80",
+        ]
+        for cp in (0, 65, 97, 127, 128, 197, 0x3A3, 0x44F, 2047, 2048, 65535, 65536, 0x10FFFF):
+            for cap in range(5):
+                for n, data in enumerate(patterns):
+                    yield (
+                        data.ljust(59, b"\0") + bytes([cap]) + cp.to_bytes(3, "little") + bytes([n])
+                    )
+        for _ in range(1024):
+            yield rng.randbytes(64)
+
+
+def compare(suite, sources, mode, tmp):
+    path, roots = SUITES[suite]
+    source = sources / path
+    workspace = tmp / "port"
+    args = [sys.executable, "-m", "rattle_migrate", source, workspace, "--json"]
+    for name in roots.split():
+        args.extend(["--function", name])
+    result = subprocess.run(args, cwd=ROOT, stdout=subprocess.PIPE, timeout=180)
+    if result.returncode:
+        raise SystemExit(result.stdout.decode())
+    record = json.loads(result.stdout)["files"][0]
+    if record["status"] != "translated" or set(roots.split()) - set(record["exports"]):
+        raise SystemExit(f"{suite}: did not emit the requested functions")
+    generated = (workspace / record["output"]).read_bytes()
+    main = tmp / "main.rt"
+    main.write_bytes(generated + b"\n" + (HERE / f"{suite}.rt").read_bytes())
+    ref, port = tmp / "reference", tmp / "candidate"
+    subprocess.run(
+        ["cc", "-std=c11", "-O2", "-I", source.parent, HERE / f"{suite}.c", "-lm", "-o", ref],
+        check=True,
+        timeout=60,
+    )
+    if mode == "native":
+        subprocess.run([ROOT / "scripts/native-build", main, port], check=True)
+    else:
+        subprocess.run(
+            [
+                "rustc",
+                "--edition",
+                "2021",
+                "-Funsafe_code",
+                "-Coverflow-checks=yes",
+                "-Awarnings",
+                "-",
+                "-o",
+                port,
+            ],
+            input=main.read_bytes().split(b"\n", 1)[1],
+            check=True,
+            timeout=120,
+        )
+    cases = list(inputs(suite))
+    if any(len(row) != 64 for row in cases):
+        raise SystemExit("bad input frame")
+    payload = b"".join(cases)
+    expected, actual = [
+        subprocess.check_output([exe], input=payload, timeout=60).splitlines(keepends=True)
+        for exe in (ref, port)
+    ]
+    if len(expected) != len(cases) or len(actual) != len(cases):
+        raise SystemExit(f"{suite}: missing output records")
+    for i, (left, right) in enumerate(zip(expected, actual)):
+        if left != right:
+            raise SystemExit(f"{suite} case {i} input {cases[i].hex()}\nC {left!r}\nport {right!r}")
+    print(
+        f"{suite}: {len(roots.split())} selected functions, {len(cases)} matched ({mode}).",
+        flush=True,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path, help="parent directory of the three checkouts")
+    parser.add_argument("mode", choices=["rustc", "native"], default="rustc", nargs="?")
+    parser.add_argument("--suite", choices=SUITES, action="append")
+    args = parser.parse_args()
+    selected = args.suite or list(SUITES)
+    packages = {SUITES[key][0].split("/")[0] for key in selected}
+    with TemporaryDirectory() as directory:
+        base = Path(directory)
+        sources = base / "src"
+        for line in (HERE / "sources.sha256").read_text().splitlines():
+            digest, path = line.split("  ", 1)
+            if path.split("/")[0] not in packages:
+                continue
+            data = (args.checkout / path).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise SystemExit(f"{path} differs from the reviewed version")
+            dest = sources / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        for suite in selected:
+            with TemporaryDirectory(dir=base) as tmp:
+                compare(suite, sources, args.mode, Path(tmp))
+
+
+if __name__ == "__main__":
+    main()

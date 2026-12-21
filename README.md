@@ -2,7 +2,7 @@
 
 **Turn C into checked Rattle source, one function or one project at a time.** The CLI generates `.rt` files in [Rattle’s Rust dialect](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/dialect), a JSON review report and optional Bazel targets. It keeps the original C intact.
 
-[Benchmarks](benchmarks/README.md) · [Codex and Claude skill](skills/rattle-port/SKILL.md) · [Real C examples](#examples) · [Translation design](DESIGN.md)
+[Coverage and performance](benchmarks/README.md) · [Codex and Claude skill](skills/rattle-port/SKILL.md) · [Real C examples](#examples) · [Translation design](DESIGN.md)
 
 For example, this C function reads a word at a caller-supplied index.
 
@@ -23,7 +23,9 @@ pub fn peek(data: &[u32], i: u32) -> u32 {
 }
 ```
 
-A `translated` result passed Rust type and borrow checking with unsafe code forbidden. Run the native proof build and compare behavior against C before relying on a port. This is an independent experimental project for **C input on x86-64 Linux**. Rust and C++ input are future work.
+A `translated` result passed Rust type and borrow checking with unsafe code forbidden. Run the native proof build and compare behavior against C before relying on a port. This independent experimental project targets **C input on x86-64 Linux**.
+
+On the [pinned standalone routines](benchmarks/README.md), 121 of 151 files translated and passed native proof builds. Of those, 92 needed reported repairs. Strict mode translated 29, or 95 with the host's declarations supplied. See the [differential tests](#examples) for the smaller set actually executed against C.
 
 ## Ask Codex or Claude Code
 
@@ -40,7 +42,7 @@ rattle-migrate --install-skill claude path/to/project
 
 ## Try it
 
-Use Python 3.10+, Linux development headers for glibc, Rust with `rustc` and preferably `rustfmt`. Install Clang or use the `[clang]` extra, which supplies a fallback via Zig. You need a C compiler for the comparisons. The Rattle toolchain is needed only for native builds and proofs. Native execution targets x86-64-v3 Linux. Run the commands from a trusted environment.
+Use Python 3.10+, Linux development headers for glibc, Rust with `rustc` and preferably `rustfmt`. Install Clang or use the `[clang]` extra, which pins the tested Zig 0.15.2 fallback. The CLI prefers a working local Clang. You need a C compiler for the comparisons. The Rattle toolchain is needed only for native builds and proofs. Native execution targets x86-64-v3 Linux. Run the commands from a trusted environment.
 
 With [uv](https://docs.astral.sh/uv/), run the CLI from GitHub without a permanent install.
 
@@ -58,7 +60,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install '.[clang]'
 rattle-migrate --doctor
-rattle-migrate examples/sensors/input build/my-port --project --bazel --json
+rattle-migrate examples/sensors/input build/my-port --project --mode error --bazel --json
 scripts/compare-sensors
 ```
 
@@ -97,9 +99,9 @@ rattle-migrate path/to/project build/from-db --project --compile-commands path/t
 | `--frontend auto` | Try the compact translator for simple C and use Clang for typed syntax, preprocessing and projects. Force `portable` or `clang` for reproducible interfaces. |
 | `--bazel` | Generate a workspace and a native target for each emitted crate. |
 | `--verify` | Generate the workspace and build all emitted targets using Rattle’s proof rules. This never runs the programs. |
-| `--json` | Also print the complete report to standard output. |
+| `--json` | Also print the complete report to standard output, including any configured macro values. |
 
-See the [CMake walkthrough](examples/sensors#use-a-compilation-database) for an example. The importer accepts a subset of compiler options and rejects unsupported configuration. Keep the report private when your macro definitions contain sensitive values.
+See the [CMake walkthrough](examples/sensors/README.md#use-a-compilation-database) for an example. The importer accepts a subset of compiler options and rejects unsupported configuration. Keep both the report and captured command output private when macro definitions contain sensitive values.
 
 ## Read the result
 
@@ -115,16 +117,21 @@ Exit **0** means at least one translated unit and no reviews. Exit **1** means s
 
 ## Native Rattle build
 
-[Bootstrap Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source) and install Bazelisk as `bazel`. Use the revision in the report and set `RATTLE_ROOT` to the directory containing `bootstrap.sh` and `build/rattle`. The first run can download dependencies and build the standard library. To translate and verify together, run
+[Bootstrap Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source) at `3237c1496bb7566637d2bacf51c67d8c984d4e56` and install Bazelisk as `bazel` or point `BAZEL` to Bazel 9.3.1. Set `RATTLE_ROOT` to the directory containing `bootstrap.sh` and `build/rattle`. The first run can download dependencies and build the standard library.
 
 ```sh
 export RATTLE_ROOT=/absolute/path/to/rattle/rattle
+export RATTLE_BAZEL_CACHE="$PWD/build/bazel-cache"
 rattle-migrate --doctor --verify
-rattle-migrate examples/sensors/input build/verified --project --verify --json
+rattle-migrate examples/sensors/input build/verified --project --mode error --verify --json
 ./build/verified/bazel-bin/units/project/port
 ```
 
-`--doctor --verify` checks that Bazel and the local compiler are available. The migration command records the proof build's outcome in `report.json`. Look for `native.status` equal to `passed`. The report keeps translation status separate so a failed build still leaves source to inspect.
+`--doctor` checks the platform, compiles a small C example through Clang and runs the rustc compatibility check. Missing `rustfmt` is reported but optional. `--doctor --verify` also checks for Bazel and a bootstrapped compiler, and prints the expected versions. It checks availability only. Check the actual revision with `git -C "$RATTLE_ROOT" rev-parse HEAD`. The doctor exits 0 when ready or 2 on a failed check.
+
+`RATTLE_BAZEL_CACHE` is optional. Set it to a trusted local directory to reuse Bazel downloads and successful proof actions across fresh workspaces. The cache can occupy several gigabytes. `RATTLE_JOBS` sets the job limit, which defaults to four.
+
+Look for `native.status` equal to `passed` and check the target count in `report.json`. Each translated file has its own `native_build` status. A failed batch marks explicit failures and leaves the remaining targets unconfirmed. Failed builds leave generated source available for inspection.
 
 If you already used `--bazel`, build from the generated directory directly.
 
@@ -142,12 +149,29 @@ Run these from the repository root with the virtual environment active. The defa
 
 | Example | Command | Compared with C |
 | --- | --- | --- |
-| [Branchless UTF-8 decoder](examples/utf8) | `scripts/compare` | Code point, error bits and bytes consumed on 65,536 windows |
-| [jsmn JSON parser](examples/jsmn) | `scripts/compare-jsmn` | Parser state and every token across 23,324 runs |
-| [inih stream parser](examples/inih) | `scripts/compare-inih` | Callback transcript, bytes consumed and error line across 2,396 runs |
-| [Multi-file sensors](examples/sensors) | `scripts/compare-sensors` | Running statistics, wraparound and rejected readings |
+| [Branchless UTF-8 decoder](examples/utf8/README.md) | `scripts/compare` | Code point, error bits and bytes consumed on 65,536 windows |
+| [jsmn JSON parser](examples/jsmn/README.md) | `scripts/compare-jsmn` | Parser state and every token across 23,324 runs |
+| [inih stream parser](examples/inih/README.md) | `scripts/compare-inih` | Callback transcript, bytes consumed and error line across 2,396 runs |
+| [Multi-file sensors](examples/sensors/README.md) | `scripts/compare-sensors` | Three batches with wraparound and rejected readings, in strict mode |
+| [TheAlgorithms/C](examples/algorithms/README.md) | `scripts/compare-algorithms build/algorithms` | Six programs, 16,384 arithmetic results and 1,712 allocation, table and stack cases |
+| [libcsv, utf8.h and cJSON](examples/upstream/README.md) | `scripts/compare-upstream build/upstream` | 4,606 comparisons across 21 selected functions |
 
-See [measurements and reproduction commands](benchmarks/README.md) for timings, the pinned C sample, raw results and what each test establishes.
+The last two rows require local copies of the pinned sources. Follow the links in the example column for checkout instructions. See [measurements and reproduction commands](benchmarks/README.md) for the pinned C samples, raw results and limitations.
+
+## Local release checks
+
+Use the active virtual environment at the repository root. The first two checks run the Python suite and the four bundled examples. Native checks require the toolchain above. Packaging needs `uv` and access to cached or downloadable build dependencies.
+
+```sh
+python -m pip install -e '.[clang,dev]'
+scripts/check
+scripts/check native
+ruff check .
+ruff format --check .
+scripts/check-package
+```
+
+The package check builds a source archive, builds the wheel from it and installs the wheel in a clean environment outside the checkout. It checks the bundled runtime and agent skill, exercises the CLI and compares the installed sensor port against C. Repeat `--python` to check several interpreters in one run. Successful artifacts appear in `dist/`. The script never publishes a package.
 
 ## Limits
 

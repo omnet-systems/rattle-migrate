@@ -3,11 +3,11 @@
 The [three C files and shared header](input) implement a four-reading circular window. Readings outside the configured range are rejected. The minimum and maximum cover the full accepted history, while the average uses the current window.
 
 ```sh
-rattle-migrate examples/sensors/input build/sensors --project --bazel --json
+rattle-migrate examples/sensors/input build/sensors --project --mode error --bazel --json
 scripts/compare-sensors
 ```
 
-The CLI preprocesses each C file separately, preserves file-local function names and links the definitions into one Rattle program. The C state object is initialized before its address is borrowed, which appears under `repairs`. The driver runs an empty batch, a partial window and an overflowing batch. The expected last line is
+The CLI preprocesses each C file separately, preserves file-local function names and links the definitions into one Rattle program. It checks that `sensor_init` writes zero to every field and array element before first use, then folds the call into a complete initializer. The report lists this under `warnings`, and the project passes strict mode without repairs. The driver runs an empty batch, a partial window and an overflowing batch. The expected last line is
 
 ```text
 batch2: added=4 acc=7 rej=2 fill=4 head=3 avg=25 min=-8 max=40

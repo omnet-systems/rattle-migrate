@@ -16,6 +16,7 @@ Run `rattle-migrate --doctor --json` first. Resolve missing tools before migrati
 - With a compilation database, use `--project --compile-commands FILE` and inspect `compilation` in the report. Restrict to one program with `--unit`. For host-provided types, use `--include path/to/api.h` under INPUT. Never invent missing declarations. Keep macro values private when sharing results.
 - To isolate a routine, add `--function NAME`, repeated for multiple roots. Check that the selected exports cover the user's request. Report omitted functions explicitly.
 - The default `--mode lazy` applies bounded repairs and lists them. With `--mode error`, cases that need a repair stay open. Never weaken the requested mode to claim success.
+- For a snippet, check every inferred standard header, forward declaration and record reconstructed from a leading API comment. Verify each against the real host contract. Prefer an explicit `--include` when the host header is available.
 
 ## Read the result
 
@@ -32,6 +33,7 @@ For a reviewed input on x86-64 Linux, use a bootstrapped Rattle checkout at `baz
 - Record target widths, signedness, caller assumptions, ownership, error values and all observable writes. Record which configuration of conditional compilation is used. Check each macro expansion for repeated evaluation and side effects before turning it into a function.
 - For a pointer and a count, check whether the count means bytes or elements, whether zero allows null, and whether the callee retains the buffer. Use a slice for a bounded borrow. Require disjoint writable regions before introducing separate mutable references. For overlapping copies use one buffer and indices, preserving direction. Keep allocation and release on the same side of a foreign boundary.
 - A returned pointer into an argument can become a suffix of that slice with an explicit lifetime, or an offset. Document the caller change. If callers require a C ABI, isolate the boundary and check layout, alignment, calling convention and symbol export with the actual target toolchain. Stop if these cannot be established.
+- For a `CBufferResult`, match both the borrowed offset and the owned vector. Check the named input for the offset, the returned length and the outer null case. A consuming cleanup function takes the owner by value. Test that callers never reuse it afterward.
 - Apply integer promotions **before** the operation. On x86-64 Linux a pair of unsigned bytes adds as signed 32-bit integers. Narrow only on assignment or cast. Use wrapping operations for unsigned arithmetic at the promoted width. Exclude invalid shift counts and signed overflow from equivalence claims.
 - In a C for-loop, continue runs the increment before the next test. Preserve that edge. Check switch fallthrough, early returns and cleanup after every exit. Bound sentinel scans by the available slice. Report any new error path explicitly.
 
