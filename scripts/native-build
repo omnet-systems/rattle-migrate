@@ -1,16 +1,102 @@
-#!/usr/bin/env bash
-# Compile one reviewed .rt entry point using the bootstrapped x86-64 Linux toolchain.
-set -eu
-src=$(realpath "$1")
-out=$(realpath "$2")
-cd "${RATTLE_ROOT:?set RATTLE_ROOT to the rattle/ directory containing bootstrap.sh}"
-"${RATTLE_COMPILER:-build/rattle}" build --unproved --crate-name app --output "$out" \
-  --library-crates core,os,access,heap,global,alloc,std \
-  core=library/core/src/lib.rt \
-  os=library/os/src/lib.rt,core \
-  access=library/access/src/lib.rt,core,os \
-  global=library/global/src/lib.rt,core \
-  alloc=library/alloc/src/lib.rt,core,global \
-  heap=library/heap/src/lib.rt,core,access,os \
-  std=library/std/src/lib.rt,core,access,alloc,global,heap,os \
-  "app=$src,core,std"
+#!/usr/bin/env python3
+"""Compile a reviewed, standalone Rattle program, requiring a verdict by default."""
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from rattle_migrate import bazel  # noqa: E402
+
+
+def verified(root, src, out, optimize):
+    bazel.toolchain()
+    data = src.read_bytes()
+    digest = hashlib.sha256(data + bytes([optimize])).hexdigest()
+    workspace = ROOT / "build/native"
+    package = Path("units") / ("program_" + digest)
+    dest = package / "src/main.rt"
+    (workspace / dest).parent.mkdir(parents=True, exist_ok=True)
+    (workspace / dest).write_bytes(data)
+    unit = {"status": "translated", "output": str(dest)}
+    bazel.write_workspace(workspace, [unit], optimize=optimize)
+    status = bazel.build(workspace, [unit["bazel_target"]])
+    if status:
+        raise SystemExit(status)
+    shutil.copy2(workspace / "bazel-bin" / package / "port", out)
+
+
+def unproved(root, src, out, optimize):
+    print("Development build only. Rattle proofs are disabled.", file=sys.stderr)
+    compiler = os.environ.get("RATTLE_COMPILER", "build/rattle")
+    deps = {
+        "core": [],
+        "os": ["core"],
+        "access": ["core", "os"],
+        "global": ["core"],
+        "alloc": ["core", "global"],
+        "heap": ["core", "access", "os"],
+        "std": ["core", "access", "alloc", "global", "heap", "os"],
+    }
+    libraries = []
+    for name, names in deps.items():
+        libraries.append(",".join([f"{name}=library/{name}/src/lib.rt", *names]))
+    subprocess.run(
+        [
+            compiler,
+            "build",
+            "--unproved",
+            *(["-O3"] if optimize else []),
+            "--crate-name",
+            "app",
+            "--output",
+            out,
+            "--library-crates",
+            "core,os,access,heap,global,alloc,std",
+            *libraries,
+            f"app={src},core,std",
+        ],
+        cwd=root,
+        check=True,
+        stdout=sys.stderr,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "-O3", dest="optimize", action="store_true", help="optimize the whole program"
+    )
+    parser.add_argument(
+        "--unproved", action="store_true", help="skip all Rattle proofs for development only"
+    )
+    args = parser.parse_args()
+    if not os.environ.get("RATTLE_ROOT"):
+        parser.error("set RATTLE_ROOT to the Rattle directory containing bootstrap.sh")
+    root = Path(os.environ["RATTLE_ROOT"]).resolve()
+    if not (root / "bootstrap.sh").is_file():
+        parser.error("RATTLE_ROOT should contain bootstrap.sh")
+    if (
+        not args.source.is_file()
+        or args.output.is_symlink()
+        or args.output.resolve() == args.source.resolve()
+    ):
+        parser.error("use a regular .rt source and a different output path")
+    build = unproved if args.unproved else verified
+    try:
+        build(root, args.source.resolve(), args.output.resolve(), args.optimize)
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode) from error
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

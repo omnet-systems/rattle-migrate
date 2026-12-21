@@ -1,0 +1,55 @@
+// Store a two-byte cursor immediately before the input bytes.
+fn read_line(dest: &mut [i8], capacity: i32, context: &mut [u8]) -> Option<usize> {
+    let mut pos = context[0] as usize + context[1] as usize * 256;
+    if pos + 2 == context.len() {
+        return None;
+    }
+    let mut n = 0usize;
+    while n + 1 < capacity as usize && pos + 2 < context.len() {
+        let ch = context[pos + 2];
+        pos += 1;
+        dest[n] = ch as i8;
+        n += 1;
+        if ch == 10 { break; }
+    }
+    dest[n] = 0;
+    context[0] = pos as u8;
+    context[1] = (pos >> 8) as u8;
+    Some(0)
+}
+
+fn field(s: &[i8]) {
+    print!(" ");
+    for &b in s {
+        if b == 0 { break; }
+        print!("{:02x}", b as u8);
+    }
+}
+
+fn handle(user: &mut [u8], section: &[i8], key: &[i8], value: &[i8] /* LINE_ARG */) -> i32 {
+    user[0] = user[0].wrapping_add(1);
+    print!("|");
+    field(section);
+    field(key);
+    field(value);
+    // LINE_PRINT
+    if key.starts_with(&[102, 97, 105, 108, 0]) { 0 } else { 1 }
+}
+
+fn main() {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::io::stdin().read_to_end(&mut bytes).unwrap();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let size = bytes[i] as usize + bytes[i + 1] as usize * 256;
+        let data = &mut bytes[i..i + 2 + size];
+        data[0] = 0;
+        data[1] = 0;
+        let mut calls = [0u8; 1];
+        let result = ini_parse_stream(Some(read_line), Some(data), Some(handle), &mut calls);
+        let pos = data[0] as usize + data[1] as usize * 256;
+        println!("#{},{},{}", result, pos, calls[0]);
+        i += 2 + size;
+    }
+}

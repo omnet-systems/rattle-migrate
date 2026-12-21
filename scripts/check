@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Fast, offline checks with installed dependencies. Native builds additionally
+# need a bootstrapped Rattle compiler and Bazel's dependency cache or network.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mode=${1:-rustc}
+case "$mode" in
+    rustc|native) ;;
+    *) echo "usage: scripts/check [rustc|native]" >&2; exit 2 ;;
+esac
+python3 -m rattle_migrate --doctor
+python3 -m unittest discover -s tests -v
+for script in compare compare-jsmn compare-inih compare-sensors; do
+    "scripts/$script" "$mode"
+done

@@ -1,0 +1,39 @@
+fn read_line(dest: &mut [i8], capacity: i32, bytes: &mut [u8]) -> Option<usize> {
+    let mut pos = bytes[0] as usize;
+    if bytes[pos] == 0 {
+        return None;
+    }
+    let mut n = 0usize;
+    while n + 1 < capacity as usize && bytes[pos] != 0 {
+        let ch = bytes[pos];
+        pos += 1;
+        dest[n] = ch as i8;
+        n += 1;
+        if ch == 10 {
+            break;
+        }
+    }
+    dest[n] = 0;
+    bytes[0] = pos as u8;
+    Some(0)
+}
+
+fn handle(sum: &mut [u8], section: &[i8], key: &[i8], value: &[i8]) -> i32 {
+    sum[0] = (sum[0] as i32 + section[0] as i32 + key[0] as i32 + value[0] as i32) as u8;
+    1
+}
+
+fn main() {
+    let mut bytes =
+        *b" [app]\ncount=0\nmode = blue ; comment\n[device]\nport: 45\nname = tests\n\0";
+    let mut sum = 0u64;
+    for i in 0..500000 {
+        bytes[0] = 1;
+        bytes[13] = 48 + (i % 10) as u8;
+        let mut s = [0u8; 1];
+        let result = ini_parse_stream(Some(read_line), Some(&mut bytes), Some(handle), &mut s);
+        assert_eq!(result, 0);
+        sum += s[0] as u64;
+    }
+    println!("{}", sum);
+}

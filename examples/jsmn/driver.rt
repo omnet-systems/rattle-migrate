@@ -1,0 +1,35 @@
+fn main() {
+    use std::io::Read;
+    let mut data = Vec::new();
+    std::io::stdin().read_to_end(&mut data).unwrap();
+    let mut at = 0usize;
+    while at < data.len() {
+        let n = data[at] as usize;
+        at += 1;
+        let mut input = [0i8; 256];
+        for i in 0..n {
+            input[i] = data[at + i] as i8;
+        }
+        at += n;
+        for capacity in [-1i32, 0, 1, 2, 4, 16, 128] {
+            let mut state = [jsmn_parser {pos: 0, toknext: 0, toksuper: 0}];
+            jsmn_init(&mut state);
+            let mut tokens = [jsmntok {c_type: 0, start: 0, end: 0, size: 0,
+                // PARENT_INIT
+            }; 128];
+            let result = if capacity < 0 {
+                jsmn_parse(&mut state, &input[..n], n as u64, None, 0)
+            } else {
+                jsmn_parse(&mut state, &input[..n], n as u64,
+                    Some(&mut tokens[..capacity as usize]), capacity as u32)
+            };
+            let parser = state[0];
+            print!("{} {} {} {}", result, parser.pos, parser.toknext, parser.toksuper);
+            for t in &tokens[..parser.toknext as usize] {
+                print!(" {},{},{},{}", t.c_type, t.start, t.end, t.size);
+                // PARENT_OUTPUT
+            }
+            println!();
+        }
+    }
+}

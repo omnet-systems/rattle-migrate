@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Measure coverage on pinned standalone C files. Never run the corpus."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+REVISION = "e5dad3fa8def3726ec850ca66a7f51521f8ad393"
+
+
+def summarize(report, args):
+    files = report["files"]
+    totals = {}
+    review = {}
+    for record in files:
+        category = record["source"].split("/")[0]
+        stats = totals.setdefault(category, {"translated": 0, "declarations": 0, "review": 0})
+        stats[record["status"]] += 1
+        if record["status"] == "review":
+            review[record["source"]] = record["diagnostic"]
+    translated = [record for record in files if record["status"] == "translated"]
+    result = {
+        "version": report["version"],
+        "corpus": "TheAlgorithms/C@" + REVISION,
+        "suite": args.suite,
+        "preinclude": "benchmarks/fixtures/host.inc" if args.with_host else None,
+        "frontend": args.frontend,
+        "mode": args.mode,
+        "units": len(files),
+        "translated": len(translated),
+        "translated_with_repairs": sum(bool(x.get("repairs")) for x in translated),
+        "translated_with_warnings": sum(bool(x.get("warnings")) for x in translated),
+        "by_directory": totals,
+        "review": review,
+    }
+    if args.native:
+        result["native"] = {
+            **report["native"],
+            "rattle": subprocess.check_output(
+                ["git", "-C", os.environ["RATTLE_ROOT"], "rev-parse", "HEAD"], text=True
+            ).strip(),
+        }
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path, help="TheAlgorithms/C checkout at " + REVISION[:7])
+    parser.add_argument("--suite", choices=["algorithms", "routines"], default="algorithms")
+    parser.add_argument(
+        "--with-host",
+        action="store_true",
+        help="supply the host declarations for the routine suite",
+    )
+    parser.add_argument("--frontend", choices=["auto", "portable", "clang"], default="auto")
+    parser.add_argument("--mode", choices=["lazy", "error"], default="lazy")
+    parser.add_argument("--native", action="store_true", help="require Rattle proof builds")
+    parser.add_argument(
+        "--workspace", type=Path, help="save the generated Bazel workspace in a new directory"
+    )
+    args = parser.parse_args()
+    if args.with_host and args.suite != "routines":
+        parser.error("--with-host requires --suite routines")
+    manifest = (ROOT / "benchmarks" / (args.suite + ".sha256")).read_text().splitlines()
+    with TemporaryDirectory(prefix="rattle-field-") as tmp:
+        src = Path(tmp) / "src"
+        for item in manifest:
+            digest, name = item.split("  ", 1)
+            data = (args.checkout / name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise SystemExit(f"unexpected input for {name}, use the pinned revision")
+            dest = src / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        if args.with_host:
+            (src / "host.inc").write_bytes((ROOT / "benchmarks/fixtures/host.inc").read_bytes())
+        target = args.workspace.resolve() if args.workspace else Path(tmp) / "out"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "rattle_migrate",
+                src,
+                target,
+                "--json",
+                *(["--include", "host.inc"] if args.with_host else []),
+                "--verify" if args.native else "--bazel",
+                "--frontend",
+                args.frontend,
+                "--mode",
+                args.mode,
+            ],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            check=False,
+        )
+        if result.returncode not in (0, 1):
+            raise SystemExit(result.returncode)
+        report = json.loads(result.stdout)
+        if len(report["files"]) != len(manifest):
+            raise SystemExit("input inventory did not match the report")
+        print(json.dumps(summarize(report, args), indent=2))
+        if args.native and report["native"]["status"] != "passed":
+            raise SystemExit("native proof build did not pass")
+
+
+if __name__ == "__main__":
+    main()

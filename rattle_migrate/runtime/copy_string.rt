@@ -1,0 +1,14 @@
+fn c_copy_string(dest: &mut [i8], src: &[i8], limit: Option<usize>) {
+    let n = limit.unwrap_or(dest.len());
+    for i in 0..n {
+        let b = src[i];
+        dest[i] = b;
+        if b == 0 {
+            if limit.is_some() {
+                dest[i + 1..n].fill(0);
+            }
+            return;
+        }
+    }
+    assert!(limit.is_some(), "C string does not fit destination");
+}

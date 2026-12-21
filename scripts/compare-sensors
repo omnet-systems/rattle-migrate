@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Compare a program assembled from three separate C translation units.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+python3 -m rattle_migrate examples/sensors/input "$tmp/generated" --project
+src="$tmp/generated/units/project/src/main.rt"
+cc -std=c11 -O2 -Wall -Wextra -Werror examples/sensors/input/*.c -o "$tmp/original"
+case "${1:-rustc}" in
+    rustc) tail -n +2 "$src" | rustc --edition 2021 -O -Funsafe_code -Coverflow-checks=yes -Awarnings - -o "$tmp/port" ;;
+    native) scripts/native-build "$src" "$tmp/port" ;;
+    *) echo "usage: scripts/compare-sensors [rustc|native]" >&2; exit 2 ;;
+esac
+"$tmp/original" > "$tmp/reference"
+"$tmp/port" > "$tmp/result"
+cmp "$tmp/reference" "$tmp/result"
+test "$(wc -l < "$tmp/result")" -eq 3
+cat "$tmp/result"
+echo "Matched the multi-file sensor program (${1:-rustc})."

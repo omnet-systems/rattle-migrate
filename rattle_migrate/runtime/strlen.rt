@@ -1,0 +1,14 @@
+fn c_strnlen(text: &[i8], limit: usize) -> usize {
+    let range = &text[..text.len().min(limit)];
+    match range.iter().position(|&x| x == 0) {
+        Some(n) => n,
+        None => {
+            assert!(limit <= text.len(), "missing C string terminator");
+            limit
+        }
+    }
+}
+
+fn c_strlen(text: &[i8]) -> usize {
+    c_strnlen(text, usize::MAX)
+}

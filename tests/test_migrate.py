@@ -41,15 +41,19 @@ class Migration(unittest.TestCase):
 
     def test_review(self):
         (self.src / "good.c").write_text("int f(){return 0;}")
-        (self.src / "bad.c").write_text("/* one\ntwo */\n#define X 10")
+        (self.src / "bad.c").write_text("/* one\ntwo */\n#error broken configuration")
         (self.src / "link.c").symlink_to(self.src / "good.c")
         (self.src / "broken.c").write_bytes(b"\xff")
         files = self.run_cli(1)["files"]
-        self.assertEqual(
-            [i["status"] for i in files], ["review", "review", "translated", "review"]
-        )
-        self.assertIn("line 3", files[0]["diagnostic"])
+        self.assertEqual([i["status"] for i in files], ["review", "review", "translated", "review"])
+        self.assertIn(":3:", files[0]["diagnostic"])
+        self.assertIn("broken configuration", files[0]["diagnostic"])
         self.assertNotIn(str(self.base), json.dumps(files))
+
+    def test_macro_header(self):
+        (self.src / "config.h").write_text("#define X 10")
+        files = self.run_cli(1)["files"]
+        self.assertEqual(files[0]["status"], "declarations")
 
     def test_rejected(self):
         for text in [
@@ -91,9 +95,7 @@ int main(void) {
         self.assertEqual(rt.name, "main.rt")
         code = rt.read_text().split("\n", 1)
         self.assertEqual(code[0], "#![dialect(Rust)]")
-        subprocess.run(
-            ["cc", "-std=c11", source, "-o", self.base / "oracle"], check=True
-        )
+        subprocess.run(["cc", "-std=c11", source, "-o", self.base / "oracle"], check=True)
         subprocess.run(
             [
                 "rustc",
@@ -109,9 +111,7 @@ int main(void) {
             check=True,
         )
         for binary in ("oracle", "candidate"):
-            result = subprocess.run(
-                [self.base / binary], capture_output=True, timeout=5
-            )
+            result = subprocess.run([self.base / binary], capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 7)
             self.assertEqual(result.stdout, b"/*hello*/ {test}\n55 0 500 25 3 0 %\n")
 

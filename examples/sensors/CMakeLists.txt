@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.15)
+project(sensor_stats LANGUAGES C)
+add_executable(sensor_stats input/main.c input/sensor_stream.c input/sensor_window.c)
+set_target_properties(sensor_stats PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(sensor_stats PRIVATE input)

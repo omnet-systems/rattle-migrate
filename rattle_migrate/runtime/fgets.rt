@@ -1,0 +1,27 @@
+fn c_read_line(buffer: &mut [i8], capacity: i32) -> bool {
+    use std::io::{BufRead, Write};
+    if capacity < 1 {
+        return false;
+    }
+    std::io::stdout().flush().expect("stdout flush failed");
+    let stream = std::io::stdin();
+    let mut input = stream.lock();
+    let mut n = 0usize;
+    while n + 1 < capacity as usize {
+        let b = c_peek(&mut input);
+        if b < 0 {
+            if n == 0 {
+                return false;
+            }
+            break;
+        }
+        buffer[n] = b as i8;
+        input.consume(1);
+        n += 1;
+        if b == 10 {
+            break;
+        }
+    }
+    buffer[n] = 0;
+    true
+}

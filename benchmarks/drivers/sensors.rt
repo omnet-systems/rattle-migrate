@@ -1,0 +1,22 @@
+fn main() {
+    let mut stats = [SensorStats {
+        ring: [0; 4],
+        head: 0,
+        fill: 0,
+        window_sum: 0,
+        min_valid: 0,
+        max_valid: 0,
+        accepted: 0,
+        rejected: 0,
+    }];
+    sensor_init(&mut stats);
+    let mut sum = 0u64;
+    let mut state = 3767u32;
+    for _ in 0..20000000 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let sample = (state >> 24) as i32 - 100;
+        sensor_ingest_one(&mut stats, sample);
+        sum += (100 + sensor_moving_avg(&stats)) as u64;
+    }
+    println!("{} {} {}", sum, stats[0].accepted, stats[0].rejected);
+}

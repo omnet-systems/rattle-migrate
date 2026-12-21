@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run only the seven reviewed C files, with no build steps from the input tree.
+# Run only the ten reviewed C files, with no build steps from the input tree.
 set -euo pipefail
 checkout=$(realpath "${1:?pass a checkout of TheAlgorithms/C}")
 mode=${2:-rustc}
@@ -17,7 +17,7 @@ units="$tmp/out/units"
 compare() {
     cc -std=c11 -I "$tmp/input" "$1" -o "$tmp/original"
     case "$mode" in
-        rustc) tail -n +2 "$2" | rustc --edition 2021 -A unused -A non_snake_case - -o "$tmp/port" ;;
+        rustc) tail -n +2 "$2" | rustc --edition 2021 -Funsafe_code -Coverflow-checks=yes -A unused -A non_snake_case - -o "$tmp/port" ;;
         native) scripts/native-build "$2" "$tmp/port" ;;
         *) echo 'mode must be rustc or native' >&2; exit 2 ;;
     esac
@@ -26,7 +26,7 @@ compare() {
     cmp "$tmp/reference" "$tmp/result"
     echo "Matched $(basename "$1") using $mode"
 }
-for path in math/armstrong_number.c project_euler/problem_{4,6}/sol.c; do
+for path in dynamic_programming/lcs.c sorting/bucket_sort.c conversions/decimal_to_any_base.c math/armstrong_number.c project_euler/problem_{4,6}/sol.c; do
     compare "$tmp/input/$path" "$units/$path/src/main.rt"
 done
 {
@@ -38,4 +38,4 @@ done
 } > "$tmp/main.rt"
 compare examples/algorithms/driver.c "$tmp/main.rt"
 test "$(wc -l < "$tmp/result")" -eq 4096
-echo "All three programs and 16384 function results matched."
+echo "All six programs and 16384 function results matched."

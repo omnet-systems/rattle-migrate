@@ -1,0 +1,13 @@
+fn main() {
+    let mut sum = 0u64;
+    let mut state = 3767u32;
+    for _ in 0..30000000 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let data = state.to_le_bytes();
+        let mut point = 0u32;
+        let mut error = 0i32;
+        let next = utf8_decode(&data, &mut point, &mut error);
+        sum += (point + error as u32 + (4 - next.len()) as u32) as u64;
+    }
+    println!("{}", sum);
+}

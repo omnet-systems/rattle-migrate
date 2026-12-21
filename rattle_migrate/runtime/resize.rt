@@ -1,0 +1,25 @@
+fn c_resize<T: Copy>(
+    original: &mut Vec<T>,
+    target: &mut Vec<T>,
+    bytes: u64,
+    zero: T,
+) -> Option<usize> {
+    let width = std::mem::size_of::<T>() as u64;
+    assert!(
+        width != 0 && bytes % width == 0,
+        "allocation holds a partial element"
+    );
+    if bytes == 0 {
+        drop(std::mem::take(original));
+        return None;
+    }
+    let n = (bytes / width) as usize;
+    let old = original.len();
+    if n > old && original.try_reserve_exact(n - old).is_err() {
+        return None;
+    }
+    original.resize(n, zero);
+    // Existing cursors into the old allocation can no longer read it.
+    *target = std::mem::take(original);
+    Some(0)
+}

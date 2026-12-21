@@ -1,13 +1,31 @@
 ---
 name: rattle-port
-description: Resolve C units marked for review by rattle-migrate. Use for macros, pointer aliasing, ABI changes, control flow and integer conversions when porting to the Rust dialect of Anthropic Rattle.
+description: Migrate C files, functions or a multi-file C project to the Rust dialect of Rattle with rattle-migrate. Use for safe C ports, interpreting review diagnostics, and comparing generated .rt code with C.
 ---
 
-# Port a rejected C unit
+# Migrate C to Rattle
 
-Read `OUTPUT/report.json`. Select an item in `files` with `status` equal to `review`. Inspect its `source` relative to INPUT and follow the first `diagnostic`. Start with leaf functions. A rejection stops translation of the whole file, so check the remaining functions too.
+Keep the original C intact. Target x86-64 Linux, Python 3.10+, Rust with rustc and preferably rustfmt, and Linux C development headers. Use an installed rattle-migrate, or from a checkout of [rattle-migrate](https://github.com/omnet-systems/rattle-migrate) install in an isolated environment with `python -m pip install '.[clang]'`. The extra supplies a Clang fallback. For a one-off run with uv, replace `rattle-migrate` in the commands below with `uvx --from 'rattle-migrate[clang] @ git+https://github.com/omnet-systems/rattle-migrate.git' rattle-migrate`. Use a reviewed revision when reproducibility matters.
 
-Keep the original immutable. Use a separate reviewed directory for hand ports. For mechanical fixes, rerun `rattle-migrate INPUT FRESH_OUTPUT` and compare the two reports. Do not run build files, generated shell fragments or unreviewed programs from the input. Only compile trusted, reviewed sources and harnesses.
+Run `rattle-migrate --doctor --json` first. Resolve missing tools before migrating. When a trusted native toolchain is available, also check `rattle-migrate --doctor --verify`.
+
+## Choose the unit
+
+- For independent files, run `rattle-migrate INPUT FRESH_OUTPUT --bazel --json`. INPUT may be one file or a directory. Put output outside the input tree.
+- For one program spread over .c files, add `--project`. Point to the smallest directory containing the translation units and headers. For a tree with unrelated programs or test mains, repeat `--unit src/main.c --unit src/lib.c` to choose the actual .c files. Supply the project's actual include paths relative to INPUT (`-Iinclude`) and macro choices (`-DFEATURE=1`, `-UOTHER`). Never execute build commands from untrusted source.
+- With a compilation database, use `--project --compile-commands FILE` and inspect `compilation` in the report. Restrict to one program with `--unit`. For host-provided types, use `--include path/to/api.h` under INPUT. Never invent missing declarations. Keep macro values private when sharing results.
+- To isolate a routine, add `--function NAME`, repeated for multiple roots. Check that the selected exports cover the user's request. Report omitted functions explicitly.
+- The default `--mode lazy` applies bounded repairs and lists them. With `--mode error`, cases that need a repair stay open. Never weaken the requested mode to claim success.
+
+## Read the result
+
+Read `FRESH_OUTPUT/report.json` even on exit 1. Resolve each `files[].output` relative to FRESH_OUTPUT. A `translated` result has passed a rustc metadata check with unsafe code forbidden, after removing the dialect line. It still needs behavior and native checks. Inspect `exports`, `warnings` and `repairs`. For `review`, use the diagnostic to fix build configuration or choose an explicit safe representation. `declarations` has no code. Exit 2 indicates setup or argument failure. Do not rerun into an existing output directory.
+
+Work in a separate reviewed directory for manual ports. Avoid raw pointers, unsafe blocks, unchecked indexing, foreign calls and stubs. If a required ownership or error contract is ambiguous, name the missing information. Do not silently replace unsupported functionality. Preserve source licenses.
+
+## Build the generated target
+
+For a reviewed input on x86-64 Linux, use a bootstrapped Rattle checkout at `bazel.rattle_revision` in the report and Bazelisk. Set `RATTLE_ROOT` to the absolute path of the rattle directory containing bootstrap.sh and build/rattle. In FRESH_OUTPUT run `bazel build --override_module=rattle="$RATTLE_ROOT" //units/...` or use one `files[].bazel_target`. For a fresh translation, `--verify --json` builds all emitted targets and reports `native.status`. Require `passed` and confirm that the requested units were emitted. The CLI never executes the generated programs. A failed proof or missing toolchain must be reported. Do not turn off proofs to report a successful native verification.
 
 ## Recover the contract
 
@@ -36,4 +54,4 @@ Check empty input, a zero byte, a 255 byte and 200 copies of 255. Expected resul
 
 ## Close the review
 
-Use an independently compiled C oracle on defined inputs. Compare return values, output buffers, error flags and consumed lengths. Include zero, boundaries, malformed inputs within the contract and seeded random samples. Keep the smallest mismatch as a regression. Check the .rt file with Rattle and record the toolchain revision, proof mode, command, results and remaining assumptions. Label rustc-only compatibility checks separately. Never infer proof from agreement on test vectors. Leave an unresolved item open if caller assumptions are missing.
+Use an independently compiled C oracle on defined inputs. Compare return values, output buffers, error flags and consumed lengths. Include zero, boundaries, malformed inputs within the contract and seeded random samples. Keep the smallest mismatch as a regression. Check the .rt file with Rattle and record the toolchain revision, proof mode, command, results and remaining assumptions. For a compatibility build, remove only the dialect line and compile with `rustc --edition 2021 -Funsafe_code -Coverflow-checks=yes`. Exercise only reviewed code in an isolated environment. Label rustc-only compatibility checks separately. Never infer proof from agreement on test vectors. Report the generated paths, commands, coverage, changed interfaces, handling of invalid inputs, and unresolved caller assumptions.

@@ -1,0 +1,17 @@
+fn c_format(dest: &mut [i8], limit: Option<usize>, bytes: &[u8]) -> i32 {
+    let capacity = limit.unwrap_or(dest.len());
+    if limit.is_none() {
+        assert!(
+            bytes.len() < capacity,
+            "sprintf output does not fit destination"
+        );
+    }
+    if capacity > 0 {
+        let n = bytes.len().min(capacity - 1);
+        for i in 0..n {
+            dest[i] = bytes[i] as i8;
+        }
+        dest[n] = 0;
+    }
+    i32::try_from(bytes.len()).expect("formatted string too large")
+}

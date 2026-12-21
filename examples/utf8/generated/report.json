@@ -1,10 +1,27 @@
 {
+  "schema_version": 1,
+  "version": "0.2.0",
   "language": "c",
+  "mode": "lazy",
+  "standard": "gnu11",
+  "summary": {
+    "translated": 1,
+    "declarations": 0,
+    "review": 0
+  },
   "files": [
     {
       "source": "utf8.h",
+      "frontend": "portable",
+      "warnings": [
+        "Pointer parameters are checked borrows. Writable references must be disjoint."
+      ],
       "status": "translated",
-      "output": "units/utf8.h/src/lib.rt"
+      "output": "units/utf8.h/src/lib.rt",
+      "check": "rustc -F unsafe_code",
+      "exports": [
+        "utf8_decode"
+      ]
     }
   ]
 }

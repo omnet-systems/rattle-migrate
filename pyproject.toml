@@ -1,17 +1,40 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "rattle-migrate"
-version = "0.1.0"
-description = "Translate a reviewable subset of C into the Rust dialect of Rattle"
+dynamic = ["version"]
+readme = "README.md"
+description = "Translate C to safe Rattle with a machine-readable migration report"
 requires-python = ">=3.10"
 dependencies = ["pycparser>=3,<4"]
-license = {file = "LICENSE"}
+license = "MIT"
+license-files = ["LICENSE"]
 
 [project.scripts]
 rattle-migrate = "rattle_migrate.cli:main"
 
 [tool.setuptools]
-packages = ["rattle_migrate"]
+packages = ["rattle_migrate", "rattle_migrate.runtime"]
+
+[project.optional-dependencies]
+clang = ["ziglang==0.15.2"]
+
+[project.urls]
+Repository = "https://github.com/omnet-systems/rattle-migrate"
+
+[tool.setuptools.package-data]
+rattle_migrate = ["rattle-port.md"]
+"rattle_migrate.runtime" = ["*.rt"]
+
+[tool.setuptools.dynamic]
+version = {attr = "rattle_migrate.__version__"}
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-include = ["scripts/benchmark", "scripts/native-build", "scripts/scan", "scripts/compare-jsmn", "scripts/compare-inih"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

@@ -1,0 +1,14 @@
+fn c_arguments() -> Vec<Vec<i8>> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut result = Vec::new();
+    for arg in std::env::args_os() {
+        let mut bytes = Vec::new();
+        for byte in arg.into_vec() {
+            bytes.push(byte as i8);
+        }
+        bytes.push(0);
+        result.push(bytes);
+    }
+    result.push(Vec::new());
+    result
+}

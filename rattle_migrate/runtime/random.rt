@@ -1,0 +1,32 @@
+// Match the glibc sequence on the supported target. Recurrence reference
+// https://www.mscs.dal.ca/~selinger/random/
+struct CSequence {
+    words: [u32; 31],
+    next: usize,
+}
+
+impl CSequence {
+    fn seeded(seed: u32) -> Self {
+        let mut sequence = Self {
+            words: [0; 31],
+            next: 3,
+        };
+        sequence.words[0] = if seed == 0 { 1 } else { seed };
+        for i in 1..31 {
+            let previous = sequence.words[i - 1] as i32 as i64;
+            sequence.words[i] = (previous * 16807).rem_euclid(2147483647) as u32;
+        }
+        for _ in 0..310 {
+            sequence.sample();
+        }
+        sequence
+    }
+
+    fn sample(&mut self) -> i32 {
+        let slot = self.next;
+        let value = self.words[slot].wrapping_add(self.words[(slot + 28) % 31]);
+        self.words[slot] = value;
+        self.next = (slot + 1) % 31;
+        (value >> 1) as i32
+    }
+}

@@ -1,0 +1,29 @@
+fn main() {
+    let mut json = Vec::new();
+    for &byte in b"{\"t\":0,\"city\":\"Basel\",\"log\":[true,false,7],\"ok\":null}" {
+        json.push(byte as i8);
+    }
+    let mut sum = 0u64;
+    let mut tokens = [jsmntok {
+        c_type: 0,
+        start: 0,
+        end: 0,
+        size: 0,
+    }; 32];
+    for i in 0..1500000 {
+        json[5] = 48 + (i % 10) as i8;
+        let mut state = [jsmn_parser {
+            pos: 0,
+            toknext: 0,
+            toksuper: 0,
+        }];
+        jsmn_init(&mut state);
+        let n = jsmn_parse(&mut state, &json, json.len() as u64, Some(&mut tokens), 32);
+        assert!(n >= 0);
+        sum += n as u64 + state[0].pos as u64;
+        for token in &tokens[..n as usize] {
+            sum += (token.start + token.end + token.size + token.c_type as i32) as u64;
+        }
+    }
+    println!("{}", sum);
+}

@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Compare every token and parser state with a pinned upstream C implementation."""
+
+import argparse
+import hashlib
+import json
+import random
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+root = Path(__file__).resolve().parents[1]
+fixture = root / "examples/jsmn"
+
+
+def cases():
+    values = [
+        b"",
+        b" ",
+        b"0",
+        b"[]",
+        b"{}",
+        b"null",
+        b"true",
+        b"-1.5e+2 ",
+        b"]",
+        b"{]",
+        b"[[]",
+        b'"\\q"',
+        b'"\\uXYZZ"',
+        b'"a\x00b"',
+        b"\xff",
+        b"1 2",
+        b'{"missing":}',
+        b'{"a":[true, false, null, 12.5, "two"]}',
+        b'{"x":1,"x":2}',
+        b'["\\u20ac","\\uD83D\\uDE01"]',
+        b"[" * 90 + b"]" * 90,
+        b"[" + b"0," * 120 + b"0]",
+    ]
+    rng = random.Random(103)
+    for i in range(100):
+        value = {
+            "a": [i, rng.randrange(-1000, 1000), None, i % 2 == 0],
+            "b": {"text": rng.choice(["café", 'hi\t"there"', "桜", "🐈", "a\\b", ""])},
+        }
+        data = json.dumps(value, ensure_ascii=i % 2 == 0).encode()
+        values.extend([data, data[: rng.randrange(len(data))], data.replace(b"]", b"}", 1)])
+    for data in list(values[:22]):
+        values.extend(data[:n] for n in range(1, len(data)))
+    return list(dict.fromkeys(values))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", choices=("native", "rustc"), default="rustc", nargs="?")
+    opts = parser.parse_args()
+    src = fixture / "input/jsmn.h"
+    if (
+        hashlib.sha256(src.read_bytes()).hexdigest()
+        != "c04533e9181e1e33baceb0f55ac449b05145bb936e8c68cc77dfe0d8277514fb"
+    ):
+        raise SystemExit("jsmn.h differs from the reviewed upstream file")
+    samples = cases()
+    data = b"".join(bytes([len(s)]) + s for s in samples)
+    for strict, parents in ((False, False), (True, False), (False, True), (True, True)):
+        flags = []
+        if strict:
+            flags.append("-DJSMN_STRICT")
+        if parents:
+            flags.append("-DJSMN_PARENT_LINKS")
+        with TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            out = d / "out"
+            subprocess.run(
+                [sys.executable, "-m", "rattle_migrate", src, out, *flags], cwd=root, check=True
+            )
+            rt = (out / "units/jsmn.h/src/lib.rt").read_text()
+            driver = (fixture / "driver.rt").read_text()
+            if parents:
+                driver = driver.replace("// PARENT_INIT", "parent: 0,").replace(
+                    "// PARENT_OUTPUT", 'print!(",{}", t.parent);'
+                )
+            code = rt + "\n" + driver
+            subprocess.run(
+                ["cc", "-std=c11", "-O2", *flags, fixture / "oracle.c", "-o", d / "oracle"],
+                check=True,
+            )
+            if opts.compiler == "native":
+                (d / "main.rt").write_text(code)
+                subprocess.run(
+                    [root / "scripts/native-build", d / "main.rt", d / "candidate"], check=True
+                )
+            else:
+                subprocess.run(
+                    [
+                        "rustc",
+                        "--edition",
+                        "2021",
+                        "-O",
+                        "-Awarnings",
+                        "-Funsafe_code",
+                        "-Coverflow-checks=yes",
+                        "-",
+                        "-o",
+                        d / "candidate",
+                    ],
+                    input=code.split("\n", 1)[1],
+                    text=True,
+                    check=True,
+                )
+            expected, actual = [
+                subprocess.check_output([d / exe], input=data, timeout=60).splitlines()
+                for exe in ("oracle", "candidate")
+            ]
+            if len(expected) != 7 * len(samples) or len(actual) != len(expected):
+                raise SystemExit(f"wrong record count: {len(expected)} vs {len(actual)}")
+            for i, (a, b) in enumerate(zip(expected, actual)):
+                if a != b:
+                    raise SystemExit(
+                        f"mismatch for {samples[i // 7]!r} at capacity slot {i % 7}: {a!r} vs {b!r}"
+                    )
+            print(
+                f"Matched {len(actual)} parser states and token lists ({' '.join(flags) or 'default'})."
+            )
+    print(
+        f"Matched {len(samples)} inputs × 7 capacities × 4 configurations = {len(samples) * 28} checks ({opts.compiler})."
+    )
+
+
+if __name__ == "__main__":
+    main()

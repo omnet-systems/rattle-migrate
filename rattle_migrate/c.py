@@ -7,6 +7,8 @@ from textwrap import indent
 from pycparser import c_ast as a
 from pycparser import c_parser
 
+from .integers import checked_shift
+
 language = "c"
 extensions = {".c", ".h"}
 
@@ -66,9 +68,7 @@ def clean(text):
         ):
             lines[i] = lines[j] = lines[k] = ""
     for i, line in enumerate(lines):
-        if re.fullmatch(
-            r"\s*#\s*(include\s*<(stdint|stddef|stdio)\.h>|pragma\s+once)\s*", line
-        ):
+        if re.fullmatch(r"\s*#\s*(include\s*<(stdint|stddef|stdio)\.h>|pragma\s+once)\s*", line):
             lines[i] = ""
         elif line.lstrip().startswith("#"):
             raise Rejected(f"line {i + 1}: review preprocessor directive")
@@ -108,11 +108,7 @@ class Value:
     def cast(self, t):
         if t == self.t:
             return self
-        if (
-            t not in TYPES.values()
-            or self.t not in TYPES.values()
-            or "()" in (t, self.t)
-        ):
+        if t not in TYPES.values() or self.t not in TYPES.values() or "()" in (t, self.t):
             raise Rejected(f"review conversion from {self.t} to {t}")
         if re.fullmatch(r"[0-9]+[iu][0-9]+", self.code):
             number = int(self.code[: -len(self.t)])
@@ -135,25 +131,35 @@ def binary(n, op, x, y):
         reject(n, "pointer operation")
     if op in ("<<", ">>"):
         x = x.cast(promote(x.t))
-        return Value(f"({x.code} {op} {y.code})", x.t)
+        if re.fullmatch(r"[0-9]+[iu]\d+", y.code):
+            count = int(y.code[: -len(y.t)])
+            width = int(x.t[1:])
+            comparison = (
+                isinstance(n, a.BinaryOp)
+                and isinstance(n.left, a.BinaryOp)
+                and n.left.op in ("==", "!=", "<", "<=", ">", ">=")
+            )
+            if count < width and (
+                op == ">>" or x.t.startswith("u") or comparison and count < width - 1
+            ):
+                return Value(f"({x.code} {op} {y.code})", x.t)
+        return Value(checked_shift(op, x.code, y.code, x.t), x.t)
     t = common(x.t, y.t)
-    l, r = x.cast(t).code, y.cast(t).code
+    left, right = x.cast(t).code, y.cast(t).code
     if op in ("==", "!=", "<", ">", "<=", ">="):
-        return Value(f"(({l} {op} {r}) as i32)", "i32")
-    if t.startswith("u") and op in ("+", "-", "*"):
+        return Value(f"(({left} {op} {right}) as i32)", "i32")
+    if op in ("+", "-", "*"):
         method = {"+": "add", "-": "sub", "*": "mul"}[op]
-        return Value(f"({l}).wrapping_{method}({r})", t)
-    return Value(f"({l} {op} {r})", t)
+        if t.startswith("u"):
+            return Value(f"({left}).wrapping_{method}({right})", t)
+        return Value(f'({left}).checked_{method}({right}).expect("signed C overflow")', t)
+    return Value(f"({left} {op} {right})", t)
 
 
 def signature(fn):
     f = fn.decl.type
     args = f.args.params if f.args else []
-    if (
-        len(args) == 1
-        and isinstance(args[0], a.Typename)
-        and kind(args[0].type) == "()"
-    ):
+    if len(args) == 1 and isinstance(args[0], a.Typename) and kind(args[0].type) == "()":
         args = []
     if any(not isinstance(p, a.Decl) or not p.name for p in args):
         reject(fn, "unnamed or variadic parameter")
@@ -187,9 +193,7 @@ class Function:
         if fn.decl.name == "main":
             if self.result != "i32" or params:
                 reject(fn, "only int main(void) is supported")
-            if not fn.body.block_items or not isinstance(
-                fn.body.block_items[-1], a.Return
-            ):
+            if not fn.body.block_items or not isinstance(fn.body.block_items[-1], a.Return):
                 self.code = self.code[:-1] + "    0i32\n}"
 
     def output(self, n):
@@ -197,10 +201,7 @@ class Function:
         if not args or not isinstance(args[0], a.Constant) or args[0].type != "string":
             reject(n, "need a literal format")
         literal = args[0].value
-        if (
-            not re.fullmatch(r'"(?:[^"\\]|\\[nrt"\\])*"', literal)
-            or not literal.isascii()
-        ):
+        if not re.fullmatch(r'"(?:[^"\\]|\\[nrt"\\])*"', literal) or not literal.isascii():
             reject(n, "unsupported string or escape")
         value = literal[1:-1].replace("{", "{{").replace("}", "}}")
         if n.name.name == "puts":
@@ -233,9 +234,7 @@ class Function:
                 reject(n, f"unknown identifier {n.name}")
             return Value(name(n.name), self.types[n.name])
         if isinstance(n, a.Constant):
-            m = re.fullmatch(
-                r"(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)([uUlL]*)", n.value
-            )
+            m = re.fullmatch(r"(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)([uUlL]*)", n.value)
             if not m:
                 reject(n, "expected integer literal")
             v = int(m[1], 8 if m[1].startswith("0") and "x" not in m[1].lower() else 0)
@@ -268,7 +267,9 @@ class Function:
                     return v
                 if n.op == "-" and v.t.startswith("u"):
                     return Value(f"({v.code}).wrapping_neg()", v.t)
-                return Value(f"({'!' if n.op == '~' else '-'}{v.code})", v.t)
+                if n.op == "-":
+                    return Value(f'({v.code}).checked_neg().expect("signed C overflow")', v.t)
+                return Value(f"(!{v.code})", v.t)
         if isinstance(n, a.ArrayRef):
             v, i = self.expr(n.name), self.expr(n.subscript)
             if (
@@ -287,22 +288,14 @@ class Function:
                 f"(if {self.expr(n.cond).truth()} {{ {x.cast(t).code} }} else {{ {y.cast(t).code} }})",
                 t,
             )
-        if (
-            isinstance(n, a.FuncCall)
-            and isinstance(n.name, a.ID)
-            and n.name.name in self.functions
-        ):
+        if isinstance(n, a.FuncCall) and isinstance(n.name, a.ID) and n.name.name in self.functions:
             if n.name.name == "main":
                 reject(n, "recursive entry point")
             result, params = self.functions[n.name.name]
             args = n.args.exprs if n.args else []
-            if len(args) != len(params) or any(
-                t.startswith("&") for t in params.values()
-            ):
+            if len(args) != len(params) or any(t.startswith("&") for t in params.values()):
                 reject(n, "review call arguments")
-            values = ", ".join(
-                self.expr(arg).cast(t).code for arg, t in zip(args, params.values())
-            )
+            values = ", ".join(self.expr(arg).cast(t).code for arg, t in zip(args, params.values()))
             return Value(f"{name(n.name.name)}({values})", result)
         reject(n, f"unsupported expression {type(n).__name__}")
 
@@ -362,9 +355,7 @@ class Function:
             return (
                 "{\n"
                 + indent(
-                    f"{init}\nwhile {cond} {{\n"
-                    + indent(body + "\n" + advance, "    ")
-                    + "\n}",
+                    f"{init}\nwhile {cond} {{\n" + indent(body + "\n" + advance, "    ") + "\n}",
                     "    ",
                 )
                 + "\n}"
@@ -412,15 +403,15 @@ def translate(text):
     try:
         tree = c_parser.CParser().parse(clean(text))
         fns = []
-        for node in tree.ext:
+        for node in tree.ext[PRELUDE.count(";") :]:
             if isinstance(node, a.FuncDef):
                 fns.append(node)
-            elif isinstance(node, a.Typedef) and node.name in TYPES:
-                continue
             elif isinstance(node, a.Decl) and isinstance(node.type, a.FuncDecl):
                 continue
             else:
                 reject(node, "review file-scope declaration")
+        if any(f.param_decls for f in fns):
+            raise Rejected("old-style parameter declarations require Clang")
         signatures = {f.decl.name: signature(f) for f in fns}
         if len(signatures) != len(fns):
             raise Rejected("duplicate function")

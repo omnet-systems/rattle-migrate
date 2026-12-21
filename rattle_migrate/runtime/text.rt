@@ -1,0 +1,8 @@
+fn c_text_bytes(text: &[i8], limit: usize) -> Vec<u8> {
+    let n = c_strnlen(text, limit);
+    let mut bytes = Vec::with_capacity(n);
+    for &b in &text[..n] {
+        bytes.push(b as u8);
+    }
+    bytes
+}

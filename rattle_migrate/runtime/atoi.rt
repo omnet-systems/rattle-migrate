@@ -1,0 +1,20 @@
+fn c_integer(text: &[i8]) -> i64 {
+    let mut i = 0usize;
+    while matches!(text[i], 9..=13 | 32) {
+        i += 1;
+    }
+    let negative = text[i] == 45;
+    if negative || text[i] == 43 {
+        i += 1;
+    }
+    let mut result = 0i64;
+    while text[i] >= 48 && text[i] <= 57 {
+        let digit = (text[i] - 48) as i64;
+        result = result
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(if negative { -digit } else { digit }))
+            .expect("integer text outside signed range");
+        i += 1;
+    }
+    result
+}

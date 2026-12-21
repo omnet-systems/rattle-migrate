@@ -1,0 +1,14 @@
+fn c_rows<T>(data: &mut Vec<Option<Vec<T>>>, count: u64, width: u64) -> Option<usize> {
+    let bytes = count.checked_mul(width)?;
+    assert!(bytes % 8 == 0, "allocation holds a partial pointer");
+    let n = (bytes / 8) as usize;
+    let mut fresh = Vec::new();
+    if fresh.try_reserve_exact(n).is_err() {
+        return None;
+    }
+    for _ in 0..n {
+        fresh.push(None);
+    }
+    *data = fresh;
+    Some(0usize)
+}

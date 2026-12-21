@@ -1,0 +1,89 @@
+// Each ID contains the slot number and the generation of that allocation.
+// Slot reuse advances the generation. A retired ID never names a new node.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CNodeId(u64);
+
+impl CNodeId {
+    fn optional(self) -> Option<Self> {
+        if self.0 == 0 {
+            None
+        } else {
+            Some(self)
+        }
+    }
+}
+
+struct CSlot<T> {
+    generation: u32,
+    next: Option<usize>,
+    value: Option<T>,
+}
+
+pub struct CNodes<T> {
+    slots: Vec<CSlot<T>>,
+    free: Option<usize>,
+}
+
+impl<T> CNodes<T> {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free: None,
+        }
+    }
+
+    pub fn insert(&mut self, value: T) -> Option<CNodeId> {
+        let i = match self.free {
+            Some(i) => {
+                let slot = &mut self.slots[i];
+                self.free = slot.next;
+                slot.value = Some(value);
+                i
+            }
+            None => {
+                let n = self.slots.len();
+                if n > u32::MAX as usize || self.slots.try_reserve(1).is_err() {
+                    return None;
+                }
+                self.slots.push(CSlot {
+                    generation: 1,
+                    next: None,
+                    value: Some(value),
+                });
+                n
+            }
+        };
+        Some(CNodeId(
+            ((self.slots[i].generation as u64) << 32) | i as u64,
+        ))
+    }
+
+    fn index(&self, key: CNodeId) -> usize {
+        let i = (key.0 as u32) as usize;
+        let slot = &self.slots[i];
+        assert!(
+            slot.generation == (key.0 >> 32) as u32 && slot.value.is_some(),
+            "released C node"
+        );
+        i
+    }
+
+    pub fn get_mut(&mut self, key: Option<CNodeId>) -> &mut T {
+        let i = self.index(key.expect("null C node"));
+        self.slots[i].value.as_mut().expect("released C node")
+    }
+
+    pub fn remove(&mut self, key: Option<CNodeId>) {
+        if let Some(key) = key {
+            let i = self.index(key);
+            let slot = &mut self.slots[i];
+            slot.value = None;
+            if slot.generation < u32::MAX {
+                slot.generation += 1;
+                slot.next = self.free;
+                self.free = Some(i);
+            }
+        }
+    }
+}

@@ -1,0 +1,10 @@
+fn c_compare(left: &[i8], right: &[i8], limit: usize) -> i32 {
+    for i in 0..limit {
+        let a = left[i] as u8;
+        let b = right[i] as u8;
+        if a != b || a == 0 {
+            return a as i32 - b as i32;
+        }
+    }
+    0
+}

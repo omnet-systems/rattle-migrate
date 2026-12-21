@@ -1,0 +1,9 @@
+fn c_write(bytes: &[u8], errors: bool) {
+    use std::io::Write;
+    let result = if errors {
+        std::io::stderr().write_all(bytes)
+    } else {
+        std::io::stdout().write_all(bytes)
+    };
+    result.expect("C stream write failed");
+}

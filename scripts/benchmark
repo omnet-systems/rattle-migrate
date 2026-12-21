@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Measure runtime or end-to-end C migration for the four examples."""
+
+import argparse
+import json
+import os
+import platform
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVERS = ROOT / "benchmarks" / "drivers"
+SIZES = {"utf8": 30000000, "sensors": 20000000, "jsmn": 1500000, "inih": 500000}
+
+
+def output(cmd, **kwargs):
+    return subprocess.check_output(cmd, cwd=ROOT, text=True, **kwargs).strip()
+
+
+def command(name, out):
+    folder = ROOT / "examples" / name / "input"
+    opts = (
+        [
+            "--project",
+            "--function",
+            "sensor_init",
+            "--function",
+            "sensor_moving_avg",
+            "--function",
+            "sensor_ingest_one",
+        ]
+        if name == "sensors"
+        else []
+    )
+    if name == "inih":
+        opts = ["--project", "--function", "ini_parse_stream"]
+    return [sys.executable, "-m", "rattle_migrate", folder, out, "--json", *opts]
+
+
+def migrate(name, tmp, repeat):
+    timings = []
+    for trial in range(repeat + 1):
+        dest = tmp / str(trial)
+        cmd = command(name, dest)
+        start = time.perf_counter_ns()
+        result = output(cmd, timeout=90)
+        elapsed = time.perf_counter_ns() - start
+        record = json.loads(result)["files"][0]
+        if record["status"] != "translated":
+            raise SystemExit(f"{name}: no translated source")
+        if trial:
+            timings.append(round(elapsed / 1e6, 3))
+    return {
+        "arguments": cmd[6:],
+        "frontend": record["frontend"],
+        "generated_lines": len((dest / record["output"]).read_bytes().splitlines()),
+        "milliseconds": timings,
+        "median_ms": statistics.median(timings),
+    }
+
+
+def build(name, tmp, native):
+    out = tmp / "out"
+    result = json.loads(output(command(name, out)))
+    code = (
+        (out / result["files"][0]["output"]).read_text()
+        + "\n"
+        + (DRIVERS / f"{name}.rt").read_text()
+    )
+    c = tmp / "original"
+    rust = tmp / "compatibility"
+    subprocess.run(
+        ["cc", "-O3", "-std=c11", "-I", ROOT / "examples", DRIVERS / f"{name}.c", "-o", c],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "rustc",
+            "--edition",
+            "2021",
+            "-Copt-level=3",
+            "-Coverflow-checks=yes",
+            "-Funsafe_code",
+            "-Awarnings",
+            "-",
+            "-o",
+            rust,
+        ],
+        input=code.split("\n", 1)[1],
+        text=True,
+        check=True,
+    )
+    binaries = {"c": c, "rustc": rust}
+    if native:
+        source = tmp / "main.rt"
+        source.write_text(code)
+        binaries["rattle"] = tmp / "native"
+        subprocess.run(
+            [ROOT / "scripts/native-build", source, binaries["rattle"], "-O3"],
+            check=True,
+            stdout=sys.stderr,
+        )
+    return binaries
+
+
+def bench(name, binaries, repeat):
+    timings = {k: [] for k in binaries}
+    expected = None
+    order = list(binaries)
+    for trial in range(repeat + 1):
+        for kind in order:
+            start = time.perf_counter_ns()
+            checksum = output([binaries[kind]], timeout=90)
+            elapsed = time.perf_counter_ns() - start
+            if expected is None:
+                expected = checksum
+            if not checksum or expected != checksum:
+                raise SystemExit(f"{name}: {kind} produced {checksum!r}, expected {expected!r}")
+            if trial:
+                timings[kind].append(round(elapsed / 1e6, 3))
+        order = order[1:] + order[:1]
+    medians = {k: statistics.median(v) for k, v in timings.items()}
+    return {
+        "iterations": SIZES[name],
+        "checksum": expected,
+        "milliseconds": timings,
+        "median_ms": medians,
+        "time_relative_to_c": {k: round(v / medians["c"], 3) for k, v in medians.items()},
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--migration",
+        action="store_true",
+        help="time the complete CLI, including parsing, formatting and rustc checking",
+    )
+    mode.add_argument(
+        "--native",
+        action="store_true",
+        help="also build and prove whole-program Rattle O3 binaries with Bazel",
+    )
+    parser.add_argument("--repeat", type=int, default=9)
+    parser.add_argument("--cpu", type=int, help="pin measurements to one available logical CPU")
+    args = parser.parse_args()
+    if args.cpu is not None and args.cpu not in os.sched_getaffinity(0):
+        parser.error("choose an available CPU")
+    if args.native and not os.environ.get("RATTLE_ROOT"):
+        parser.error("set RATTLE_ROOT to a bootstrapped Rattle checkout")
+    if args.repeat < 1:
+        parser.error("at least one measured run is required")
+    cpu = next(
+        (
+            line.partition(":")[2].strip()
+            for line in Path("/proc/cpuinfo").read_text().splitlines()
+            if line.startswith("model name")
+        ),
+        platform.machine(),
+    )
+    tools = json.loads(output([sys.executable, "-m", "rattle_migrate", "--doctor", "--json"]))
+    result = {
+        "measurement": "migration" if args.migration else "runtime",
+        "version": tools["version"],
+        "clang": tools["clang"],
+        "rustfmt": output(["rustfmt", "-V"]) if tools["rustfmt"] else None,
+        "logical_cpu": args.cpu,
+        "system": platform.system() + " " + platform.machine(),
+        "cpu": cpu,
+        "cc": output(["cc", "--version"]).splitlines()[0],
+        "rustc": output(["rustc", "-V"]),
+        "python": platform.python_version(),
+        "warmups": 1,
+        "repetitions": args.repeat,
+    }
+    if args.native:
+        result["rattle_build"] = "Bazel rattle_binary, proved, whole_program, o3, fallback disabled"
+        result["rattle"] = output(["git", "-C", os.environ["RATTLE_ROOT"], "rev-parse", "HEAD"])
+    with TemporaryDirectory(prefix="rattle-bench-") as d:
+        binaries = {}
+        for name in SIZES:
+            tmp = Path(d) / name
+            tmp.mkdir()
+            if not args.migration:
+                binaries[name] = build(name, tmp, args.native)
+        if args.cpu is not None:
+            os.sched_setaffinity(0, {args.cpu})
+        for name in SIZES:
+            if args.migration:
+                result[name] = migrate(name, Path(d) / name, args.repeat)
+            else:
+                result[name] = bench(name, binaries[name], args.repeat)
+            print(name, result[name]["median_ms"], file=sys.stderr)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Compare inih reader positions, callback transcripts and errors against C."""
+
+import argparse
+import hashlib
+import random
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "examples/inih"
+
+
+def cases():
+    inputs = [
+        b"",
+        b"\n",
+        b"name=value",
+        b"[a]\nx=3\ny:4",
+        b"bad\nx =y\n",
+        b"[]\nname =\n",
+        b"bad[\n[ok]\n  a = first\n  next\n ; comment\n",
+        b"a=\n  b\n  c",
+        b"fail=no\nb=ok",
+        b"\xef\xbb\xbf[ok]\r\nkey:value ; comment\r\n",
+        b"n=a\0b\nk=2",
+        b"x=\xff\xfe\np=3",
+        b" \t;first\n#second\n\r\n",
+        b"no bracket [x\n=\n :value",
+        b"x=1\n" * 279,
+    ]
+    for n in (
+        1,
+        14,
+        15,
+        16,
+        48,
+        49,
+        50,
+        51,
+        196,
+        197,
+        198,
+        199,
+        200,
+        201,
+        212,
+        213,
+        214,
+        228,
+        399,
+        400,
+        997,
+    ):
+        s = b"x" * n
+        inputs.extend(
+            [
+                b"[" + s + b"]\na = 123\n",
+                s + b"=v\n  continued\n",
+                b"key=" + s + b"\nx=y\n",
+                b"a=" + s,
+            ]
+        )
+    rng = random.Random(129)
+    alphabet = b"ABCzy01[ ]#;:=\t\r\n*-_"
+    for _ in range(250):
+        inputs.append(bytes(rng.choice(alphabet) for _ in range(rng.randrange(1, 600))))
+        lines = [
+            rng.choice(
+                [
+                    b"[one]",
+                    b" [second] ",
+                    b"; note",
+                    b"[bad",
+                    b" fail=x",
+                    b"fail = y",
+                    b"  x=",
+                    b"foo : bar ; baz",
+                    b" key\tname = value",
+                    b" z",
+                    b"",
+                ]
+            )
+            for _ in range(12)
+        ]
+        inputs.append(rng.choice([b"\n", b"\r\n"]).join(lines))
+    return list(dict.fromkeys(inputs))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", choices=("native", "rustc"), default="rustc", nargs="?")
+    opts = parser.parse_args()
+    for line in (FIXTURE / "sources.sha256").read_text().splitlines():
+        digest, name = line.split("  ", 1)
+        if hashlib.sha256((ROOT / name).read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"{name} differs from the reviewed input")
+    inputs = cases()
+    data = b"".join(len(s).to_bytes(2, "little") + s for s in inputs)
+    configs = [
+        [],
+        ["-DINI_HANDLER_LINENO=1"],
+        ["-DINI_STOP_ON_FIRST_ERROR=1", "-DINI_ALLOW_INLINE_COMMENTS=0"],
+        ["-DINI_ALLOW_MULTILINE=0", "-DINI_ALLOW_BOM=0"],
+    ]
+    for flags in configs:
+        with TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            src = FIXTURE / "input/ini.c"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "rattle_migrate",
+                    src,
+                    d / "out",
+                    "--project",
+                    "--function",
+                    "ini_parse_stream",
+                    *flags,
+                ],
+                cwd=ROOT,
+                check=True,
+            )
+            driver = (FIXTURE / "driver.rt").read_text()
+            if "-DINI_HANDLER_LINENO=1" in flags:
+                driver = driver.replace("/* LINE_ARG */", ", lineno: i32").replace(
+                    "// LINE_PRINT", 'print!(" {}", lineno);'
+                )
+            code = (d / "out/units/project/src/lib.rt").read_text() + "\n" + driver
+            subprocess.run(
+                ["cc", "-std=c11", "-O2", *flags, FIXTURE / "oracle.c", src, "-o", d / "oracle"],
+                check=True,
+            )
+            if opts.compiler == "native":
+                (d / "main.rt").write_text(code)
+                subprocess.run(
+                    [ROOT / "scripts/native-build", d / "main.rt", d / "candidate"], check=True
+                )
+            else:
+                subprocess.run(
+                    [
+                        "rustc",
+                        "--edition",
+                        "2021",
+                        "-O",
+                        "-Funsafe_code",
+                        "-Coverflow-checks=yes",
+                        "-Awarnings",
+                        "-",
+                        "-o",
+                        d / "candidate",
+                    ],
+                    input=code.split("\n", 1)[1],
+                    text=True,
+                    check=True,
+                )
+            expected, actual = [
+                subprocess.check_output([d / exe], input=data, timeout=90).splitlines()
+                for exe in ("oracle", "candidate")
+            ]
+            if len(expected) != len(inputs) or len(actual) != len(inputs):
+                raise SystemExit(f"unexpected record count: {len(expected)} vs {len(actual)}")
+            for i, (left, right) in enumerate(zip(expected, actual)):
+                if left != right:
+                    raise SystemExit(
+                        f"mismatch for case {i} {inputs[i]!r}, C {left!r}, port {right!r}"
+                    )
+            print(f"Matched {len(inputs)} transcripts ({' '.join(flags) or 'default'}).")
+    print(
+        f"Matched {len(inputs)} inputs × {len(configs)} configurations = {len(inputs) * len(configs)} checks ({opts.compiler})."
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -13,7 +13,7 @@ pub fn utf8_decode<'a>(buf: &'a [u8], c: &mut u32, e: &mut i32) -> &'a [u8] {
     (*c) = ((*c) | ((((s[1i32 as usize] as i32) & 63i32) as u32) << 12i32));
     (*c) = ((*c) | ((((s[2i32 as usize] as i32) & 63i32) as u32) << 6i32));
     (*c) = ((*c) | ((((s[3i32 as usize] as i32) & 63i32) as u32) << 0i32));
-    (*c) = ((*c) >> shiftc[len as usize]);
+    (*c) = ((*c)).checked_shr(u32::try_from(shiftc[len as usize]).expect("invalid shift")).expect("invalid shift");
     (*e) = ((((*c) < mins[len as usize]) as i32) << 6i32);
     (*e) = ((*e) | (((((*c) >> 11i32) == 27u32) as i32) << 7i32));
     (*e) = ((*e) | ((((*c) > 1114111u32) as i32) << 8i32));
@@ -21,6 +21,6 @@ pub fn utf8_decode<'a>(buf: &'a [u8], c: &mut u32, e: &mut i32) -> &'a [u8] {
     (*e) = ((*e) | (((s[2i32 as usize] as i32) & 192i32) >> 4i32));
     (*e) = ((*e) | ((s[3i32 as usize] as i32) >> 6i32));
     (*e) = ((*e) ^ 42i32);
-    (*e) = ((*e) >> shifte[len as usize]);
+    (*e) = ((*e)).checked_shr(u32::try_from(shifte[len as usize]).expect("invalid shift")).expect("invalid shift");
     return next;
 }
